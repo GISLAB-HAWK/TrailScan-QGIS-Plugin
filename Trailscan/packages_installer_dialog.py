@@ -24,10 +24,13 @@ Modifications have been made by Tanja Kempen in 2025:
 
 
 import importlib
+import importlib.metadata
 import logging
 import os
+import site
 import subprocess
 import sys
+import tempfile
 import traceback
 import urllib
 from dataclasses import dataclass
@@ -45,7 +48,46 @@ PLUGIN_NAME = 'TrailScan'
 PYTHON_VERSION = sys.version_info
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT_DIR = os.path.realpath(os.path.abspath(os.path.join(SCRIPT_DIR, '..')))
-PACKAGES_INSTALL_DIR = os.path.join(PLUGIN_ROOT_DIR, f'python{PYTHON_VERSION.major}.{PYTHON_VERSION.minor}')
+
+# Install packages under the active QGIS user profile so they are isolated
+# from the user site-packages (AppData\Roaming\Python) and don't conflict with
+# other plugins (e.g. EnMapBox) that ship their own numpy / scipy builds.
+#
+# QgsApplication.qgisSettingsDirPath() returns the *profile* directory, e.g.
+#   Windows: C:\Users\<user>\AppData\Roaming\QGIS\QGIS3\profiles\<profile>\
+#   Linux:   ~/.local/share/QGIS/QGIS3/profiles/<profile>/
+#   macOS:   ~/Library/Application Support/QGIS/QGIS3/profiles/<profile>/
+# This is writable without admin rights. In contrast, QgsApplication.qgisHomePath()
+# would point to the QGIS install prefix (Program Files on Windows) and must NOT
+# be used as an install target.
+try:
+    from qgis.core import QgsApplication  # type: ignore
+    _qgis_profile_home = QgsApplication.qgisSettingsDirPath()
+except Exception:
+    _qgis_profile_home = os.path.expanduser('~')
+
+# Include the numpy major version in the directory name so that packages
+# compiled against numpy 1.x (QGIS ≤ 3.40) and numpy 2.x (QGIS ≥ 3.42+)
+# are kept in separate directories and never mixed.
+# This ensures compatibility when users have both QGIS versions installed or
+# upgrade QGIS without re-running the TrailScan package installer.
+try:
+    import numpy as _np
+    _numpy_major = _np.__version__.split('.')[0]
+except ImportError:
+    _numpy_major = 'unknown'
+
+PACKAGES_INSTALL_DIR = os.path.join(
+    _qgis_profile_home, 'python',
+    f'trailscan_deps_py{PYTHON_VERSION.major}{PYTHON_VERSION.minor}_np{_numpy_major}'
+)
+
+# Add the install directory to sys.path immediately at import time so that
+# loadAlgorithms() (called synchronously during initGui, before any QTimer fires)
+# can already import the packages on the FIRST restart after installation.
+os.makedirs(PACKAGES_INSTALL_DIR, exist_ok=True)
+if PACKAGES_INSTALL_DIR not in sys.path:
+    sys.path.append(PACKAGES_INSTALL_DIR)
 
 
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
@@ -94,21 +136,20 @@ try:
     
 except Exception as e:
     print(f"TrailScan: Error reading requirements.txt: {e}")
-    # Fallback to hardcoded packages
+    # Fallback to hardcoded packages (numpy excluded — QGIS provides it)
     libraries_versions = {
-        'numpy': '',
         'scipy': '',
         'laspy': '',
         'lazrs': '',
         'rasterio': '',
-        'onnxruntime': ''
+        'onnxruntime': '>=1.17.0'
     }
     print("TrailScan: Using fallback package list")
 
 
-# Build install list from requirements (skip system tools like 'pdal')
+# Build install list from requirements (skip numpy — QGIS bundles its own;
+# skip system tools like 'pdal')
 REQ_IMPORT_MAP = {
-    'numpy': 'numpy',
     'scipy': 'scipy',
     'laspy': 'laspy',
     'lazrs': 'lazrs',
@@ -118,8 +159,8 @@ REQ_IMPORT_MAP = {
 
 packages_to_install = []
 for lib, ver in libraries_versions.items():
-    if lib.lower() == 'pdal':
-        continue
+    if lib.lower() in ('pdal', 'numpy'):
+        continue  # pdal is a system tool; numpy is provided by QGIS
     import_name = REQ_IMPORT_MAP.get(lib, lib)
     packages_to_install.append(PackageToInstall(name=lib, version=ver, import_name=import_name))
 
@@ -158,9 +199,159 @@ def _find_embedded_python_executable() -> str:
 PYTHON_EXECUTABLE_PATH = _find_embedded_python_executable()
 print(f"TrailScan: Using Python executable: {PYTHON_EXECUTABLE_PATH}")
 
+
+def _get_qgis_numpy_version():
+    """
+    Return the version of the numpy shipped with QGIS, or None if there is none.
+
+    Only the interpreter's own site-packages are searched (not the user site or the plugin's
+    install dir), so a numpy that pip previously put there cannot be mistaken for QGIS's numpy.
+    """
+    try:
+        search_paths = [p for p in getattr(site, 'getsitepackages', lambda: [])() if os.path.isdir(p)]
+    except Exception:
+        search_paths = []
+    for path in search_paths:
+        try:
+            for dist in importlib.metadata.distributions(name='numpy', path=[path]):
+                return dist.version
+        except Exception:
+            continue
+    return None
+
+
+QGIS_NUMPY_VERSION = _get_qgis_numpy_version()
+print(f"TrailScan: numpy shipped with QGIS: {QGIS_NUMPY_VERSION or 'not found'}")
+
+
+def get_pip_constraint_args() -> List[str]:
+    """
+    pip arguments that pin numpy to the version shipped with QGIS.
+
+    pip ignores already installed packages when using --target, so without the pin it resolves
+    the newest releases (e.g. rasterio>=1.5, which requires numpy>=2) and puts numpy 2.x and
+    numpy-2-only builds into PACKAGES_INSTALL_DIR, even on QGIS versions that bundle numpy 1.x.
+    """
+    if not QGIS_NUMPY_VERSION:
+        return []
+    constraints_path = os.path.join(tempfile.gettempdir(),
+                                    f'trailscan_constraints_numpy{QGIS_NUMPY_VERSION}.txt')
+    try:
+        with open(constraints_path, 'w') as f:
+            f.write(f'numpy=={QGIS_NUMPY_VERSION}\n')
+    except OSError as e:
+        print(f"TrailScan: Could not write pip constraints file {constraints_path}: {e}")
+        return []
+    return ['--constraint', constraints_path]
+
 # Windows-specific subprocess flag to avoid popping new windows
 WINDOWS = (os.name == 'nt')
 CREATIONFLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if WINDOWS else 0
+
+
+# --------------------------------------------------------------------------- #
+# PDAL version check (COPC LAZ support)
+# --------------------------------------------------------------------------- #
+# TrailScan invokes ``pdal pipeline`` to derive DTM/CHM/vegetation rasters from
+# the input point cloud. When the input is a Cloud-Optimized Point Cloud
+# (``*.copc.laz``), PDAL dispatches it to ``readers.copc`` — added in
+# **PDAL 2.4.0** (July 2022). Older PDAL builds only understand plain LAS/LAZ
+# and will either fail or silently read only the file header. The recommended
+# floor is **PDAL 2.5.0**, which also brings ``filters.expression`` (used by
+# some pipeline variants) plus general COPC bug fixes.
+MIN_PDAL_VERSION_COPC = (2, 4, 0)
+RECOMMENDED_PDAL_VERSION = (2, 5, 0)
+
+
+def _parse_pdal_version_string(text: str):
+    """Extract ``(major, minor, patch)`` from ``pdal --version`` output.
+
+    ``pdal --version`` prints ``pdal 2.6.3 (git-hash)`` or similar on stdout.
+    Returns None when nothing matching is found.
+    """
+    import re
+
+    m = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", text or "")
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def detect_pdal_version():
+    """Return the installed PDAL version as ``(maj, min, patch)`` or None.
+
+    Uses the system ``pdal`` executable (TrailScan invokes it via subprocess
+    for point-cloud processing, so this matches what preprocessing actually
+    uses). Never raises.
+    """
+    import shutil
+
+    exe = shutil.which("pdal") or "pdal"
+    try:
+        result = subprocess.run(  # nosec B603 - fixed exe from PATH, no shell
+            [exe, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=CREATIONFLAGS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return _parse_pdal_version_string((result.stdout or "") + (result.stderr or ""))
+
+
+def check_pdal_supports_copc():
+    """Return ``(ok, level, human_message)``.
+
+    * ``ok``     – False when PDAL is missing or below :data:`MIN_PDAL_VERSION_COPC`.
+    * ``level``  – ``"ok"`` / ``"warn"`` / ``"error"`` (map to log severities).
+    * ``message`` – single-line human summary suitable for logging.
+    """
+    version = detect_pdal_version()
+    min_str = ".".join(map(str, MIN_PDAL_VERSION_COPC))
+    rec_str = ".".join(map(str, RECOMMENDED_PDAL_VERSION))
+
+    if version is None:
+        return (
+            False,
+            "error",
+            (
+                "PDAL was not found on PATH. TrailScan needs the system PDAL "
+                f"executable (>= {min_str} for COPC LAZ input, >= {rec_str} "
+                "recommended). Install PDAL via OSGeo4W (Windows), conda-forge "
+                "or your Linux package manager."
+            ),
+        )
+
+    ver_str = ".".join(map(str, version))
+    if version < MIN_PDAL_VERSION_COPC:
+        return (
+            False,
+            "error",
+            (
+                f"PDAL {ver_str} detected — too old for COPC LAZ input. "
+                f"TrailScan requires PDAL >= {min_str} (recommended >= {rec_str}). "
+                "Cloud-Optimized Point Cloud files (*.copc.laz) will not be "
+                "read correctly by this PDAL build."
+            ),
+        )
+    if version < RECOMMENDED_PDAL_VERSION:
+        return (
+            True,
+            "warn",
+            (
+                f"PDAL {ver_str} detected — supports COPC LAZ but is below the "
+                f"recommended {rec_str}. Upgrade for filters.expression support "
+                "and general COPC reader fixes."
+            ),
+        )
+    return (
+        True,
+        "ok",
+        f"PDAL {ver_str} detected — supports COPC LAZ input.",
+    )
 
 
 class PackagesInstallerDialog(QDialog, FORM_CLASS):
@@ -229,8 +420,13 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
         self.log('1. Check if you have internet connection')
         self.log('2. Try running QGIS as administrator')
         self.log('3. Update pip: <code>python -m pip install --upgrade pip</code>')
-        self.log('4. Install packages manually in a terminal (do not paste into QGIS):')
-        self.log('<code>python -m pip install --user numpy scipy laspy lazrs rasterio onnxruntime</code>')
+        self.log('4. Install packages manually into the QGIS profile folder in a terminal '
+                 '(on Windows the OSGeo4W Shell; do not paste into QGIS):')
+        # Pinning numpy to the QGIS version keeps pip from pulling numpy 2.x (and builds that need it)
+        numpy_spec = f'"numpy=={QGIS_NUMPY_VERSION}" ' if QGIS_NUMPY_VERSION else ''
+        pkg_specs = ' '.join(f'"{p}"' for p in packages_to_install)
+        self.log(f'<code>python -m pip install --upgrade --target "{PACKAGES_INSTALL_DIR}" '
+                 f'{numpy_spec}{pkg_specs}</code>')
         self.log('5. Check QGIS Python environment settings')
 
     def _log_line(self, txt):
@@ -277,7 +473,9 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
 
         if PACKAGES_INSTALL_DIR not in sys.path:
             try:
-                sys.path.insert(0, PACKAGES_INSTALL_DIR)
+                # Append instead of insert(0) so QGIS's own packages (numpy, etc.)
+                # are found first and TrailScan deps don't shadow them.
+                sys.path.append(PACKAGES_INSTALL_DIR)
                 self.log(f'Added {PACKAGES_INSTALL_DIR} to sys.path')
             except Exception:
                 pass
@@ -377,6 +575,7 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
                     '--no-input', '--upgrade', '--disable-pip-version-check', '--no-cache-dir',
                     '--timeout', '60', '--retries', '3',
                     f'--target={PACKAGES_INSTALL_DIR}',
+                    *get_pip_constraint_args(),
                     f"{pck}"
                 ]
                 cmd_string = ' '.join(cmd)
@@ -446,6 +645,17 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
     def _check_packages_installation_and_log(self) -> bool:
         packages_ok = are_packages_importable()
         self.pushButton_install_packages.setEnabled(not packages_ok)
+
+        # Report system-PDAL status regardless of Python-package state: PDAL
+        # is a native tool the installer cannot install, but the user should
+        # know if COPC LAZ input will work with the current build.
+        pdal_ok, pdal_level, pdal_msg = check_pdal_supports_copc()
+        if pdal_level == "ok":
+            self.log(pdal_msg)
+        else:
+            # Both "warn" (below recommended) and "error" (missing/too-old)
+            # are shown as a yellow warning here rather than red/critical.
+            self.log(f'<span style="color: #d18100;"><b>PDAL:</b> {pdal_msg}</span>')
 
         if packages_ok:
             msg1 = f'All required packages are importable! You can close this window now!'
@@ -527,7 +737,13 @@ def _try_system_installation() -> bool:
         success_count = 0
         for pck in packages_to_install:
             try:
-                cmd = [PYTHON_EXECUTABLE_PATH, '-m', 'pip', 'install', '--user', f"{pck}"]
+                cmd = [
+                    PYTHON_EXECUTABLE_PATH, '-m', 'pip', 'install',
+                    '--no-input', '--disable-pip-version-check', '--no-cache-dir',
+                    f'--target={PACKAGES_INSTALL_DIR}',
+                    *get_pip_constraint_args(),
+                    f"{pck}"
+                ]
                 print(f"TrailScan: Installing {pck.name}...")
                 
                 result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=CREATIONFLAGS)
@@ -552,7 +768,12 @@ def _try_system_installation() -> bool:
                 # Continue with other packages
         
         print(f"TrailScan: Successfully installed {success_count}/{len(packages_to_install)} packages")
-        
+
+        # Ensure the install dir is on sys.path before checking importability.
+        # Without this the just-installed wheels are on disk but not findable.
+        if PACKAGES_INSTALL_DIR not in sys.path:
+            sys.path.append(PACKAGES_INSTALL_DIR)
+
         # Verify if we have enough packages to function
         if are_packages_importable():
             print("TrailScan: All packages successfully installed and importable")
@@ -584,7 +805,33 @@ def check_required_packages_and_install_if_necessary(iface):
         print(f"TrailScan: Python executable: {PYTHON_EXECUTABLE_PATH}")
         print(f"TrailScan: Packages install dir: {PACKAGES_INSTALL_DIR}")
         print(f"TrailScan: Requirements path: {REQUIREMENTS_PATH}")
-        
+
+        # System PDAL check (COPC LAZ support). PDAL is a native tool we cannot
+        # pip-install; log the outcome and, if it's missing or too old, surface
+        # a message-bar warning so the user notices without opening any dialog.
+        pdal_ok, pdal_level, pdal_msg = check_pdal_supports_copc()
+        print(f"TrailScan: PDAL check ({pdal_level}): {pdal_msg}")
+        if not pdal_ok:
+            try:
+                from qgis.core import Qgis
+                # Yellow/Warning rather than red/Critical, even when PDAL is
+                # missing or below the minimum COPC version.
+                iface.messageBar().pushMessage(
+                    "TrailScan", pdal_msg,
+                    level=Qgis.Warning,
+                    duration=15,
+                )
+            except Exception:
+                pass
+        elif pdal_level == "warn":
+            try:
+                from qgis.core import Qgis
+                iface.messageBar().pushMessage(
+                    "TrailScan", pdal_msg, level=Qgis.Warning, duration=10,
+                )
+            except Exception:
+                pass
+
         # First try to import packages from system
         if are_packages_importable():
             print("TrailScan: All packages are already available in system")
@@ -608,6 +855,7 @@ def check_required_packages_and_install_if_necessary(iface):
         print("TrailScan: Attempting local installation...")
         os.makedirs(PACKAGES_INSTALL_DIR, exist_ok=True)
         if PACKAGES_INSTALL_DIR not in sys.path:
+            # Append so QGIS's packages keep priority.
             sys.path.append(PACKAGES_INSTALL_DIR)
             print(f"TrailScan: Added {PACKAGES_INSTALL_DIR} to Python path")
         

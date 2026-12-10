@@ -116,14 +116,20 @@ ALS data can be collected using aircraft, helicopters, or UAVs equipped with LiD
 **In QGIS, navigate to 'Plugins' -->  'Manage and Install Plugins...'**
 - Search for 'TrailScan' and click on 'Install Plugin'
 - Aditional Python packages are installed automatically with the plugin installation:
-  - `numpy`
   - `scipy`
   - `laspy`
   - `lazrs`
   - `rasterio`
-  - `onnxruntime`
+  - `onnxruntime` (>= 1.17.0)
+- `numpy` is **not** installed separately: TrailScan uses the numpy bundled with QGIS and pins the other packages to versions compatible with it (numpy 1.26.4 in QGIS 3.40, numpy 2.x in newer releases).
+- The packages are installed into the active QGIS user profile, not into the global or user Python environment, so they do not interfere with QGIS or other plugins (e.g. EnMAP-Box):
+  - Windows: `%APPDATA%\QGIS\QGIS3\profiles\<profile>\python\trailscan_deps_py<python version>_np<numpy major version>`
+  - Linux: `~/.local/share/QGIS/QGIS3/profiles/<profile>/python/trailscan_deps_py<python version>_np<numpy major version>`
+- PDAL is not installed by the plugin. TrailScan requires PDAL >= 2.4 for Cloud-Optimized Point Clouds (`*.copc.laz`), PDAL >= 2.5 is recommended.
 
 **Important:** You may need to restart QGIS after TrailScan Plugin installation.
+
+**Troubleshooting:** If QGIS or other plugins report *"A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x"*, an earlier TrailScan version (<= 0.2.0) may have installed numpy 2.x into the user Python environment. Close QGIS and delete the folders `numpy`, `numpy-2.*.dist-info` and `numpy.libs` from `%APPDATA%\Python\Python312\site-packages` (Windows) or `~/.local/lib/python3.12/site-packages` (Linux).
 
 ---
 ## Hardware Recommendations: 
