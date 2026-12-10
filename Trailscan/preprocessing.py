@@ -191,14 +191,29 @@ class TrailscanPreProcessingAlgorithm(QgsProcessingAlgorithm):
         if errors:
             raise QgsProcessingException("\n".join(errors))
 
-        # --- Check PDAL availability ---
+        # --- Check PDAL availability + version (COPC LAZ needs PDAL >= 2.4) ---
         creationflags = 0
         if os.name == "nt":
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            subprocess.run(["pdal", "--version"], check=True, creationflags=creationflags)
-        except (subprocess.CalledProcessError, FileNotFoundError):
-            raise QgsProcessingException("PDAL not installed or not found in PATH.")
+            from .packages_installer_dialog import check_pdal_supports_copc
+        except Exception:
+            check_pdal_supports_copc = None
+
+        if check_pdal_supports_copc is not None:
+            pdal_ok, pdal_level, pdal_msg = check_pdal_supports_copc()
+            if not pdal_ok:
+                raise QgsProcessingException(pdal_msg)
+            if pdal_level == "warn":
+                feedback.pushWarning(pdal_msg)
+            else:
+                feedback.pushInfo(pdal_msg)
+        else:
+            # Fallback: at least check that pdal is on PATH.
+            try:
+                subprocess.run(["pdal", "--version"], check=True, creationflags=creationflags)
+            except (subprocess.CalledProcessError, FileNotFoundError):
+                raise QgsProcessingException("PDAL not installed or not found in PATH.")
 
         # --- Temporary output files ---
         dtm_outfile = QgsProcessingUtils.generateTempFilename("DTM.tif", context=context)
