@@ -644,13 +644,10 @@ def _try_system_installation() -> bool:
                     # Continue with other packages instead of failing completely
                     
             except subprocess.TimeoutExpired:
-                print(f"TrailScan: Timeout installing {pck.name} - killing any hanging processes")
-                # Try to kill any hanging pip processes
-                try:
-                    subprocess.run(['taskkill', '/f', '/im', 'python.exe'], 
-                                  capture_output=True, timeout=10, creationflags=CREATIONFLAGS)
-                except:
-                    pass
+                # subprocess.run() has already ended its own pip process; other Python
+                # processes on the machine are left alone.
+                print(f"TrailScan: Installation of {pck.name} timed out after 300 s. Please check "
+                      f"your internet connection and use the installer dialog.")
                 # Continue with other packages
             except Exception as e:
                 print(f"TrailScan: Error installing {pck.name}: {e}")
