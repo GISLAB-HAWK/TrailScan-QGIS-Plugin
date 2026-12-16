@@ -19,7 +19,6 @@ changelog=0.2.1:
  - Fixed "A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x" errors in QGIS and other plugins (e.g. EnMAP-Box): numpy is no longer installed by TrailScan, and pip is constrained to the numpy version bundled with QGIS, so only compatible package versions are installed (e.g. rasterio 1.4.x on QGIS 3.40).
  - Required Python packages are now installed into the QGIS user profile (python/trailscan_deps_py<version>_np<numpy major>) instead of the user Python site-packages, and are appended to the Python path so QGIS's own packages always take precedence.
  - onnxruntime >= 1.17.0 is required.
- - Added PDAL version check: PDAL >= 2.4 is required for COPC LAZ input, >= 2.5 is recommended.
  0.2.0:
  - Added compatibility with QGIS 4.0 / Qt6 (plugin still runs on QGIS 3.38+).
  - Fixed inference error caused by the read-only 'LIBERTIFF' driver; outputs are now written as GeoTIFF.

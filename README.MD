@@ -125,7 +125,7 @@ ALS data can be collected using aircraft, helicopters, or UAVs equipped with LiD
 - The packages are installed into the active QGIS user profile, not into the global or user Python environment, so they do not interfere with QGIS or other plugins (e.g. EnMAP-Box):
   - Windows: `%APPDATA%\QGIS\QGIS3\profiles\<profile>\python\trailscan_deps_py<python version>_np<numpy major version>`
   - Linux: `~/.local/share/QGIS/QGIS3/profiles/<profile>/python/trailscan_deps_py<python version>_np<numpy major version>`
-- PDAL is not installed by the plugin. TrailScan requires PDAL >= 2.4 for Cloud-Optimized Point Clouds (`*.copc.laz`), PDAL >= 2.5 is recommended.
+- PDAL is not installed by the plugin; TrailScan uses the `pdal` command on the PATH (included in the QGIS installers for Windows).
 
 **Important:** You may need to restart QGIS after TrailScan Plugin installation.
 

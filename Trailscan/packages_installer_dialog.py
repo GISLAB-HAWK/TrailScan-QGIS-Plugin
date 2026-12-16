@@ -254,111 +254,6 @@ WINDOWS = (os.name == 'nt')
 CREATIONFLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if WINDOWS else 0
 
 
-# --------------------------------------------------------------------------- #
-# PDAL version check (COPC LAZ support)
-# --------------------------------------------------------------------------- #
-# TrailScan invokes ``pdal pipeline`` to derive DTM/CHM/vegetation rasters from
-# the input point cloud. When the input is a Cloud-Optimized Point Cloud
-# (``*.copc.laz``), PDAL dispatches it to ``readers.copc`` — added in
-# **PDAL 2.4.0** (July 2022). Older PDAL builds only understand plain LAS/LAZ
-# and will either fail or silently read only the file header. The recommended
-# floor is **PDAL 2.5.0**, which also brings ``filters.expression`` (used by
-# some pipeline variants) plus general COPC bug fixes.
-MIN_PDAL_VERSION_COPC = (2, 4, 0)
-RECOMMENDED_PDAL_VERSION = (2, 5, 0)
-
-
-def _parse_pdal_version_string(text: str):
-    """Extract ``(major, minor, patch)`` from ``pdal --version`` output.
-
-    ``pdal --version`` prints ``pdal 2.6.3 (git-hash)`` or similar on stdout.
-    Returns None when nothing matching is found.
-    """
-    import re
-
-    m = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", text or "")
-    if not m:
-        return None
-    return int(m.group(1)), int(m.group(2)), int(m.group(3))
-
-
-def detect_pdal_version():
-    """Return the installed PDAL version as ``(maj, min, patch)`` or None.
-
-    Uses the system ``pdal`` executable (TrailScan invokes it via subprocess
-    for point-cloud processing, so this matches what preprocessing actually
-    uses). Never raises.
-    """
-    import shutil
-
-    exe = shutil.which("pdal") or "pdal"
-    try:
-        result = subprocess.run(  # nosec B603 - fixed exe from PATH, no shell
-            [exe, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            creationflags=CREATIONFLAGS,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode != 0:
-        return None
-    return _parse_pdal_version_string((result.stdout or "") + (result.stderr or ""))
-
-
-def check_pdal_supports_copc():
-    """Return ``(ok, level, human_message)``.
-
-    * ``ok``     – False when PDAL is missing or below :data:`MIN_PDAL_VERSION_COPC`.
-    * ``level``  – ``"ok"`` / ``"warn"`` / ``"error"`` (map to log severities).
-    * ``message`` – single-line human summary suitable for logging.
-    """
-    version = detect_pdal_version()
-    min_str = ".".join(map(str, MIN_PDAL_VERSION_COPC))
-    rec_str = ".".join(map(str, RECOMMENDED_PDAL_VERSION))
-
-    if version is None:
-        return (
-            False,
-            "error",
-            (
-                "PDAL was not found on PATH. TrailScan needs the system PDAL "
-                f"executable (>= {min_str} for COPC LAZ input, >= {rec_str} "
-                "recommended). Install PDAL via OSGeo4W (Windows), conda-forge "
-                "or your Linux package manager."
-            ),
-        )
-
-    ver_str = ".".join(map(str, version))
-    if version < MIN_PDAL_VERSION_COPC:
-        return (
-            False,
-            "error",
-            (
-                f"PDAL {ver_str} detected — too old for COPC LAZ input. "
-                f"TrailScan requires PDAL >= {min_str} (recommended >= {rec_str}). "
-                "Cloud-Optimized Point Cloud files (*.copc.laz) will not be "
-                "read correctly by this PDAL build."
-            ),
-        )
-    if version < RECOMMENDED_PDAL_VERSION:
-        return (
-            True,
-            "warn",
-            (
-                f"PDAL {ver_str} detected — supports COPC LAZ but is below the "
-                f"recommended {rec_str}. Upgrade for filters.expression support "
-                "and general COPC reader fixes."
-            ),
-        )
-    return (
-        True,
-        "ok",
-        f"PDAL {ver_str} detected — supports COPC LAZ input.",
-    )
-
-
 class PackagesInstallerDialog(QDialog, FORM_CLASS):
     """
     Dialog witch controls the installation process of packages.
@@ -651,17 +546,6 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
         packages_ok = are_packages_importable()
         self.pushButton_install_packages.setEnabled(not packages_ok)
 
-        # Report system-PDAL status regardless of Python-package state: PDAL
-        # is a native tool the installer cannot install, but the user should
-        # know if COPC LAZ input will work with the current build.
-        pdal_ok, pdal_level, pdal_msg = check_pdal_supports_copc()
-        if pdal_level == "ok":
-            self.log(pdal_msg)
-        else:
-            # Both "warn" (below recommended) and "error" (missing/too-old)
-            # are shown as a yellow warning here rather than red/critical.
-            self.log(f'<span style="color: #d18100;"><b>PDAL:</b> {pdal_msg}</span>')
-
         if packages_ok:
             msg1 = f'All required packages are importable! You can close this window now!'
             self.log(msg1)
@@ -810,32 +694,6 @@ def check_required_packages_and_install_if_necessary(iface):
         print(f"TrailScan: Python executable: {PYTHON_EXECUTABLE_PATH}")
         print(f"TrailScan: Packages install dir: {PACKAGES_INSTALL_DIR}")
         print(f"TrailScan: Requirements path: {REQUIREMENTS_PATH}")
-
-        # System PDAL check (COPC LAZ support). PDAL is a native tool we cannot
-        # pip-install; log the outcome and, if it's missing or too old, surface
-        # a message-bar warning so the user notices without opening any dialog.
-        pdal_ok, pdal_level, pdal_msg = check_pdal_supports_copc()
-        print(f"TrailScan: PDAL check ({pdal_level}): {pdal_msg}")
-        if not pdal_ok:
-            try:
-                from qgis.core import Qgis
-                # Yellow/Warning rather than red/Critical, even when PDAL is
-                # missing or below the minimum COPC version.
-                iface.messageBar().pushMessage(
-                    "TrailScan", pdal_msg,
-                    level=Qgis.Warning,
-                    duration=15,
-                )
-            except Exception:
-                pass
-        elif pdal_level == "warn":
-            try:
-                from qgis.core import Qgis
-                iface.messageBar().pushMessage(
-                    "TrailScan", pdal_msg, level=Qgis.Warning, duration=10,
-                )
-            except Exception:
-                pass
 
         # First try to import packages from system
         if are_packages_importable():
