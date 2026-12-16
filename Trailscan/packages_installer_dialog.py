@@ -66,16 +66,44 @@ try:
 except Exception:
     _qgis_profile_home = os.path.expanduser('~')
 
+def _get_qgis_numpy_version():
+    """
+    Return the version of the numpy shipped with QGIS, or None if there is none.
+
+    Only the interpreter's own site-packages are searched (not the user site or the plugin's
+    install dir), so a numpy that pip previously put there cannot be mistaken for QGIS's numpy.
+    """
+    try:
+        search_paths = [p for p in getattr(site, 'getsitepackages', lambda: [])() if os.path.isdir(p)]
+    except Exception:
+        search_paths = []
+    for path in search_paths:
+        try:
+            for dist in importlib.metadata.distributions(name='numpy', path=[path]):
+                return dist.version
+        except Exception:
+            continue
+    return None
+
+
+QGIS_NUMPY_VERSION = _get_qgis_numpy_version()
+print(f"TrailScan: numpy shipped with QGIS: {QGIS_NUMPY_VERSION or 'not found'}")
+
 # Include the numpy major version in the directory name so that packages
 # compiled against numpy 1.x (QGIS ≤ 3.40) and numpy 2.x (QGIS ≥ 3.42+)
 # are kept in separate directories and never mixed.
 # This ensures compatibility when users have both QGIS versions installed or
 # upgrade QGIS without re-running the TrailScan package installer.
-try:
-    import numpy as _np
-    _numpy_major = _np.__version__.split('.')[0]
-except ImportError:
-    _numpy_major = 'unknown'
+# The major version is taken from QGIS's own numpy (the version pip is pinned to), not from
+# the imported numpy: after TrailScan <= 0.2.0 a numpy 2.x in the user site may shadow it.
+if QGIS_NUMPY_VERSION:
+    _numpy_major = QGIS_NUMPY_VERSION.split('.')[0]
+else:
+    try:
+        import numpy as _np
+        _numpy_major = _np.__version__.split('.')[0]
+    except ImportError:
+        _numpy_major = 'unknown'
 
 PACKAGES_INSTALL_DIR = os.path.join(
     _qgis_profile_home, 'python',
@@ -199,29 +227,6 @@ def _find_embedded_python_executable() -> str:
 PYTHON_EXECUTABLE_PATH = _find_embedded_python_executable()
 print(f"TrailScan: Using Python executable: {PYTHON_EXECUTABLE_PATH}")
 
-
-def _get_qgis_numpy_version():
-    """
-    Return the version of the numpy shipped with QGIS, or None if there is none.
-
-    Only the interpreter's own site-packages are searched (not the user site or the plugin's
-    install dir), so a numpy that pip previously put there cannot be mistaken for QGIS's numpy.
-    """
-    try:
-        search_paths = [p for p in getattr(site, 'getsitepackages', lambda: [])() if os.path.isdir(p)]
-    except Exception:
-        search_paths = []
-    for path in search_paths:
-        try:
-            for dist in importlib.metadata.distributions(name='numpy', path=[path]):
-                return dist.version
-        except Exception:
-            continue
-    return None
-
-
-QGIS_NUMPY_VERSION = _get_qgis_numpy_version()
-print(f"TrailScan: numpy shipped with QGIS: {QGIS_NUMPY_VERSION or 'not found'}")
 
 
 def get_pip_constraint_args() -> List[str]:
