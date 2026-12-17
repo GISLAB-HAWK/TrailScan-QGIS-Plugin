@@ -129,7 +129,18 @@ ALS data can be collected using aircraft, helicopters, or UAVs equipped with LiD
 
 **Important:** You may need to restart QGIS after TrailScan Plugin installation.
 
-**Troubleshooting:** If QGIS or other plugins report *"A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x"*, an earlier TrailScan version (<= 0.2.0) may have installed numpy 2.x into the user Python environment. Close QGIS and delete the folders `numpy`, `numpy-2.*.dist-info` and `numpy.libs` from `%APPDATA%\Python\Python312\site-packages` (Windows) or `~/.local/lib/python3.12/site-packages` (Linux). Updating TrailScan does not remove these folders; from version 0.2.1 on, TrailScan shows a warning with the exact folder in the QGIS message bar when it detects this state.
+**Troubleshooting:** If QGIS or other plugins report *"A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x"*, an earlier TrailScan version (<= 0.2.0) may have installed numpy 2.x and other packages into the user Python environment, where they override the numpy bundled with QGIS. Updating TrailScan does not remove them; from version 0.2.1 on, TrailScan shows a warning with the affected folder in the QGIS message bar when it detects this state. To clean up once:
+
+1. Check the Python version of QGIS: in the QGIS Python console, run `import sys; print(sys.version)`. For example, `3.12.x` means the folder `Python312` (Windows) or `python3.12` (Linux).
+2. Close QGIS.
+3. Rename the user package folder of **this** Python version, for example to `Python312_old`:
+   - Windows: `%APPDATA%\Python\Python312`
+   - Linux: `~/.local/lib/python3.12`
+
+   Replace `312` / `3.12` with the Python version of your QGIS. Do not rename the whole `%APPDATA%\Python` folder, which holds the user packages of all Python versions.
+4. Start QGIS. TrailScan reinstalls its packages into the QGIS profile.
+
+This folder can also contain packages installed by other plugins or by a separate Python installation of the same version. Renaming it instead of deleting it keeps them recoverable: if something else stops working, rename the folder back (this also brings back numpy 2.x) or reinstall the packages it needs.
 
 ---
 ## Hardware Recommendations: 

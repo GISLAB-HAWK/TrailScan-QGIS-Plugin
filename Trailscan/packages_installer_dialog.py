@@ -681,7 +681,7 @@ def get_numpy_conflict_message():
 
     This is the state left behind by TrailScan <= 0.2.0, which could install numpy 2.x into the
     user site-packages, where it shadows QGIS's numpy 1.x and breaks QGIS and other plugins.
-    Updating TrailScan does not remove that numpy, so the user has to delete it once.
+    Updating TrailScan does not remove that numpy, so the user has to clean up once.
     """
     if not QGIS_NUMPY_VERSION:
         return None
@@ -694,11 +694,22 @@ def get_numpy_conflict_message():
     loaded_major = loaded_version.split('.')[0]
     if loaded_major == QGIS_NUMPY_VERSION.split('.')[0]:
         return None
-    return (f'QGIS ships numpy {QGIS_NUMPY_VERSION}, but numpy {loaded_version} is loaded from '
-            f'{os.path.dirname(numpy_dir)}. It was probably installed by TrailScan 0.2.0 and causes '
-            f'NumPy errors in QGIS and other plugins. Close QGIS and delete the folders "numpy", '
-            f'"numpy-{loaded_major}.*.dist-info" and "numpy.libs" there (see TrailScan README, '
-            f'Troubleshooting).')
+    site_packages_dir = os.path.dirname(numpy_dir)
+    try:
+        user_site = site.getusersitepackages()
+    except Exception:
+        user_site = None
+    message = (f'QGIS ships numpy {QGIS_NUMPY_VERSION}, but numpy {loaded_version} is loaded from '
+               f'{site_packages_dir}. It was probably installed by TrailScan 0.2.0 and causes '
+               f'NumPy errors in QGIS and other plugins. ')
+    if user_site and os.path.normcase(os.path.abspath(user_site)) == os.path.normcase(site_packages_dir):
+        # Windows: %APPDATA%\Python\Python3XY, Linux: ~/.local/lib/python3.X
+        user_python_dir = os.path.dirname(site_packages_dir)
+        message += (f'Close QGIS and rename the folder {user_python_dir} '
+                    f'(e.g. to {os.path.basename(user_python_dir)}_old); ')
+    else:
+        message += f'Close QGIS and remove this numpy from {site_packages_dir}; '
+    return message + 'see TrailScan README, Troubleshooting.'
 
 
 def warn_about_numpy_conflict(iface):
