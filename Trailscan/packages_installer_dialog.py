@@ -674,6 +674,46 @@ def _try_system_installation() -> bool:
         return False
 
 
+def get_numpy_conflict_message():
+    """
+    Return a warning text if the imported numpy has a different major version than the numpy
+    shipped with QGIS, otherwise None.
+
+    This is the state left behind by TrailScan <= 0.2.0, which could install numpy 2.x into the
+    user site-packages, where it shadows QGIS's numpy 1.x and breaks QGIS and other plugins.
+    Updating TrailScan does not remove that numpy, so the user has to delete it once.
+    """
+    if not QGIS_NUMPY_VERSION:
+        return None
+    try:
+        numpy_module = sys.modules.get('numpy') or importlib.import_module('numpy')
+        loaded_version = numpy_module.__version__
+        numpy_dir = os.path.dirname(os.path.abspath(numpy_module.__file__))
+    except Exception:
+        return None
+    loaded_major = loaded_version.split('.')[0]
+    if loaded_major == QGIS_NUMPY_VERSION.split('.')[0]:
+        return None
+    return (f'QGIS ships numpy {QGIS_NUMPY_VERSION}, but numpy {loaded_version} is loaded from '
+            f'{os.path.dirname(numpy_dir)}. It was probably installed by TrailScan 0.2.0 and causes '
+            f'NumPy errors in QGIS and other plugins. Close QGIS and delete the folders "numpy", '
+            f'"numpy-{loaded_major}.*.dist-info" and "numpy.libs" there (see TrailScan README, '
+            f'Troubleshooting).')
+
+
+def warn_about_numpy_conflict(iface):
+    message = get_numpy_conflict_message()
+    if not message:
+        return
+    print(f"TrailScan: {message}")
+    try:
+        from qgis.core import Qgis, QgsApplication
+        QgsApplication.messageLog().logMessage(message, PLUGIN_NAME, Qgis.MessageLevel.Warning)
+        iface.messageBar().pushMessage(PLUGIN_NAME, message, level=Qgis.MessageLevel.Warning, duration=0)
+    except Exception as e:
+        print(f"TrailScan: Could not show numpy warning: {e}")
+
+
 def check_required_packages_and_install_if_necessary(iface):
     # Prevent multiple simultaneous installations
     if hasattr(check_required_packages_and_install_if_necessary, '_running'):
@@ -684,6 +724,8 @@ def check_required_packages_and_install_if_necessary(iface):
     
     try:
         print(f"TrailScan: Checking required packages...")
+
+        warn_about_numpy_conflict(iface)
         
         # Debug Python paths to help diagnose issues
         debug_python_paths()

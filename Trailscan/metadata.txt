@@ -20,6 +20,7 @@ changelog=0.2.1:
  - Required Python packages are now installed into the QGIS user profile (python/trailscan_deps_py<version>_np<numpy major>) instead of the user Python site-packages, and are appended to the Python path so QGIS's own packages always take precedence.
  - onnxruntime >= 1.17.0 is required.
  - The automatic package installation no longer ends all Python processes on the machine after a timeout (#37).
+ - If QGIS shows NumPy errors after TrailScan 0.2.0 was installed, a manual clean-up is needed once, see README (Troubleshooting). TrailScan now shows a warning in the message bar when it detects this state.
  0.2.0:
  - Added compatibility with QGIS 4.0 / Qt6 (plugin still runs on QGIS 3.38+).
  - Fixed inference error caused by the read-only 'LIBERTIFF' driver; outputs are now written as GeoTIFF.

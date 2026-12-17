@@ -129,7 +129,7 @@ ALS data can be collected using aircraft, helicopters, or UAVs equipped with LiD
 
 **Important:** You may need to restart QGIS after TrailScan Plugin installation.
 
-**Troubleshooting:** If QGIS or other plugins report *"A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x"*, an earlier TrailScan version (<= 0.2.0) may have installed numpy 2.x into the user Python environment. Close QGIS and delete the folders `numpy`, `numpy-2.*.dist-info` and `numpy.libs` from `%APPDATA%\Python\Python312\site-packages` (Windows) or `~/.local/lib/python3.12/site-packages` (Linux).
+**Troubleshooting:** If QGIS or other plugins report *"A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x"*, an earlier TrailScan version (<= 0.2.0) may have installed numpy 2.x into the user Python environment. Close QGIS and delete the folders `numpy`, `numpy-2.*.dist-info` and `numpy.libs` from `%APPDATA%\Python\Python312\site-packages` (Windows) or `~/.local/lib/python3.12/site-packages` (Linux). Updating TrailScan does not remove these folders; from version 0.2.1 on, TrailScan shows a warning with the exact folder in the QGIS message bar when it detects this state.
 
 ---
 ## Hardware Recommendations: 
