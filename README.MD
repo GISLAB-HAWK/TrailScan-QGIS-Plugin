@@ -71,6 +71,7 @@ ALS data can be collected using aircraft, helicopters, or UAVs equipped with LiD
   - *Models "Trail-Classes", "All-Trails-Net" etc. (2026) for trail network detection*: for the models "Trail-Classes" and "All-Trails-Net".
 - The choice is stored in the raster. The inference tool warns if the model does not fit the raster.
 - Ground classes, CRS and the PDAL executable are advanced parameters.
+- Clipped point clouds can be used: all intermediate rasters are written on the grid of the DTM, so the four bands are aligned even if ground points and other points do not cover exactly the same area.
 
 ## 2. TrailScan Inference
 

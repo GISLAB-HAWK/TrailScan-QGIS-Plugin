@@ -18,6 +18,13 @@ VDI = low / high clipped to 0-1, then normalisation per band. Two profiles (Prep
 The profile is written into the GeoTIFF (tag TRAILSCAN_PREPROCESSING) so that the inference can warn if a
 model is applied to a raster made with the other profile.
 
+Common grid (issue #38): writers.gdal places a raster on the extent of the points that reach it, so the four
+pipelines would produce rasters of different size and origin whenever ground points and other points do not
+cover exactly the same area (typical for clipped point clouds). The DTM is therefore written first and defines
+the grid; CHM and the two vegetation counts are written on exactly this grid (writers.gdal options origin_x,
+origin_y, width, height). As a safeguard, every raster is placed on the DTM grid by its georeferencing before
+the bands are combined. DTM and MRM are unchanged by this; the output georeferencing was the DTM's before, too.
+
 Selectable ground classes: PDAL's filters.hag_nn hard-codes class 2 as ground, so for
 ground_classes != (2,) a filters.assignment stage remaps the chosen classes to 2 before hag_nn and
 the DTM pipeline selects all chosen classes. With the default (2,) the pipelines are those of the profile.
@@ -150,9 +157,41 @@ def check_pdal(executable: str = "pdal") -> str:
 
 
 # --------------------------------------------------------------------- pipelines
-def _writer(filename: str, cfg: PreprocessConfig, output_type: str, power: float, window: int, dimension: str) -> dict:
-    return {"type": "writers.gdal", "filename": filename, "resolution": cfg.resolution, "output_type": output_type,
-            "power": power, "window_size": window, "data_type": "float32", "nodata": cfg.nodata, "dimension": dimension}
+def _writer(filename: str, cfg: PreprocessConfig, output_type: str, power: float, window: int, dimension: str,
+            grid: Optional[Dict] = None) -> dict:
+    """writers.gdal stage. Without `grid` the raster covers the extent of the points that reach the writer;
+    with `grid` (see grid_of()) it is written on that fixed grid and points outside are ignored."""
+    writer = {"type": "writers.gdal", "filename": filename, "resolution": cfg.resolution, "output_type": output_type,
+              "power": power, "window_size": window, "data_type": "float32", "nodata": cfg.nodata, "dimension": dimension}
+    if grid:
+        writer.update(origin_x=grid["origin_x"], origin_y=grid["origin_y"], width=grid["width"], height=grid["height"])
+    return writer
+
+
+def grid_of(transform, shape) -> Dict:
+    """Grid of a north-up raster in the terms of writers.gdal: lower left corner and number of cells."""
+    rows, cols = int(shape[0]), int(shape[1])
+    return dict(origin_x=float(transform.c), origin_y=float(transform.f + transform.e * rows), width=cols, height=rows)
+
+
+def place_on_grid(arr: np.ndarray, transform, ref_transform, ref_shape, fill: float = 0.0) -> Tuple[np.ndarray, Tuple[int, int], float]:
+    """Put `arr` (georeferenced by `transform`) on the reference grid, shifted by whole pixels.
+    Returns (array of ref_shape, (row offset, column offset), largest remaining sub-pixel offset in pixels).
+    If the raster is already on the reference grid, the array is returned unchanged."""
+    res_x, res_y = float(ref_transform.a), float(-ref_transform.e)
+    fc = (transform.c - ref_transform.c) / res_x          # columns by which the raster starts right of the reference
+    fr = (ref_transform.f - transform.f) / res_y          # rows by which the raster starts below the top of the reference
+    dc, dr = int(round(fc)), int(round(fr))
+    rest = max(abs(fc - dc), abs(fr - dr))
+    ref_shape = (int(ref_shape[0]), int(ref_shape[1]))
+    if (dr, dc) == (0, 0) and tuple(arr.shape) == ref_shape:
+        return arr, (0, 0), rest
+    out = np.full(ref_shape, fill, dtype=arr.dtype)
+    r0, c0, sr, sc = max(dr, 0), max(dc, 0), max(-dr, 0), max(-dc, 0)
+    h, w = min(arr.shape[0] - sr, ref_shape[0] - r0), min(arr.shape[1] - sc, ref_shape[1] - c0)
+    if h > 0 and w > 0:
+        out[r0:r0 + h, c0:c0 + w] = arr[sr:sr + h, sc:sc + w]
+    return out, (dr, dc), rest
 
 
 def _ground_remap(cfg: PreprocessConfig) -> List[dict]:
@@ -163,9 +202,10 @@ def _ground_remap(cfg: PreprocessConfig) -> List[dict]:
     return [{"type": "filters.assignment", "assignment": assignments}]
 
 
-def build_pipeline(kind: str, laz_path: str, out_tif: str, cfg: PreprocessConfig) -> List[dict]:
+def build_pipeline(kind: str, laz_path: str, out_tif: str, cfg: PreprocessConfig, grid: Optional[Dict] = None) -> List[dict]:
     """kind in ('dtm', 'chm', 'low', 'high'). Mirrors dtm/chm/low/high_vegetation_pipeline.json of plugin 0.2.0;
-    the CHM gap-filling window depends on the profile (cfg.chm_window_px)."""
+    the CHM gap-filling window depends on the profile (cfg.chm_window_px).
+    `grid` (from grid_of() of the DTM raster) fixes the raster grid of the CHM and of the two vegetation counts."""
     reader = {"type": "readers.las", "filename": laz_path}
     if kind == "dtm":
         return [reader,
@@ -174,15 +214,15 @@ def build_pipeline(kind: str, laz_path: str, out_tif: str, cfg: PreprocessConfig
                 _writer(out_tif, cfg, "idw", cfg.dtm_power, cfg.dtm_window, "Z")]
     if kind == "chm":
         return [reader, *_ground_remap(cfg), {"type": "filters.hag_nn"},
-                _writer(out_tif, cfg, "max", 1, cfg.chm_window_px, "HeightAboveGround")]
+                _writer(out_tif, cfg, "max", 1, cfg.chm_window_px, "HeightAboveGround", grid)]
     if kind == "low":
         return [reader, *_ground_remap(cfg), {"type": "filters.hag_nn"},
                 {"type": "filters.expression", "expression": f"HeightAboveGround < {cfg.low_veg_max_height:g}"},
-                _writer(out_tif, cfg, "count", 1, cfg.veg_window, "HeightAboveGround")]
+                _writer(out_tif, cfg, "count", 1, cfg.veg_window, "HeightAboveGround", grid)]
     if kind == "high":
         return [reader, *_ground_remap(cfg), {"type": "filters.hag_nn"},
                 {"type": "filters.expression", "expression": f"HeightAboveGround <= {cfg.high_veg_max_height:g}"},
-                _writer(out_tif, cfg, "count", 1, cfg.veg_window, "HeightAboveGround")]
+                _writer(out_tif, cfg, "count", 1, cfg.veg_window, "HeightAboveGround", grid)]
     raise ValueError(kind)
 
 
@@ -351,18 +391,29 @@ def preprocess(laz_path: str, out_normalized: str, cfg: Optional[PreprocessConfi
         if progress: progress(step, steps)
     try:
         paths = {k: os.path.join(workdir, f"{k.upper()}.tif") for k in ("dtm", "chm", "low", "high")}
-        for kind in ("dtm", "chm", "low", "high"):
-            log(f"Running {kind.upper()} pipeline ...")
-            run_pdal(build_pipeline(kind, laz_path, paths[kind], cfg), cfg, workdir, kind, log)
-            tick()
+        # the DTM defines the grid; the other three rasters are written on exactly this grid (issue #38)
+        log("Running DTM pipeline ...")
+        run_pdal(build_pipeline("dtm", laz_path, paths["dtm"], cfg), cfg, workdir, "dtm", log)
+        tick()
         with rasterio.open(paths["dtm"]) as src:
             dtm = src.read(1); nodata = src.nodata if src.nodata is not None else cfg.nodata; transform = src.transform
-        with rasterio.open(paths["chm"]) as src:
-            chm = src.read(1)
-        with rasterio.open(paths["low"]) as src:
-            low = src.read(1)
-        with rasterio.open(paths["high"]) as src:
-            high = src.read(1)
+        grid = grid_of(transform, dtm.shape)
+        log(f"Common grid (from the DTM): {grid['width']} x {grid['height']} px, lower left corner "
+            f"({grid['origin_x']:.3f}, {grid['origin_y']:.3f})")
+        others = {}
+        for kind in ("chm", "low", "high"):
+            log(f"Running {kind.upper()} pipeline ...")
+            run_pdal(build_pipeline(kind, laz_path, paths[kind], cfg, grid), cfg, workdir, kind, log)
+            tick()
+            with rasterio.open(paths[kind]) as src:
+                arr, (d_row, d_col), rest = place_on_grid(src.read(1), src.transform, transform, dtm.shape, fill=nodata)
+                if (d_row, d_col) != (0, 0) or src.shape != dtm.shape:
+                    log(f"WARNING: {kind.upper()} raster was not written on the common grid ({src.width} x {src.height} px, "
+                        f"offset {d_row} rows / {d_col} columns); it was aligned by its georeferencing.")
+                elif rest > 0.01:
+                    log(f"WARNING: {kind.upper()} raster is offset from the common grid by {rest:.2f} px.")
+            others[kind] = arr
+        chm, low, high = others["chm"], others["low"], others["high"]
         tick()
         log(f"Creating normalized multiband raster (profile '{cfg.profile}') ...")
         bands = normalized_bands(dtm, chm, low, high, cfg, nodata, log)
