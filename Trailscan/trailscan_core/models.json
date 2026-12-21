@@ -9,7 +9,7 @@
       "file": "TrailScan_Model_Thuringia.onnx",
       "size_mb": 57.7,
       "size_bytes": 57708560,
-      "sha256": "cb64086b9b1d08e6387c1c82c0b9322a8f3aa416d32694ad889b172431ef309d",
+      "sha256": "sha256:cb64086b9b1d08e6387c1c82c0b9322a8f3aa416d32694ad889b172431ef309d",
       "bundled": true,
       "description": "Logging and skid trails (2024): 1 probability band \"Trailmap\", no centerline heatmap",
       "outputs": [
@@ -50,7 +50,7 @@
       "file": "TrailScan_Trail-Classes.onnx",
       "size_mb": 110.4,
       "size_bytes": 110390252,
-      "sha256": "db818a5832a4dfd3ac31d3c77dba5cf2dde85fb33b57db62a323dc4a6527a288",
+      "sha256": "sha256:db818a5832a4dfd3ac31d3c77dba5cf2dde85fb33b57db62a323dc4a6527a288",
       "bundled": true,
       "description": "Trail network in three classes (2026): Narrow Trail, Logging and Skid Trail, Forest Road (4 probability bands incl. background) + centerline heatmap",
       "outputs": [
@@ -94,7 +94,7 @@
       "file": "TrailScan_All-Trails-Net.onnx",
       "size_mb": 110.4,
       "size_bytes": 110389526,
-      "sha256": "9f7fda271df14ee2cd6a151fce25424b662512098e9966ab24558ca96403b50a",
+      "sha256": "sha256:9f7fda271df14ee2cd6a151fce25424b662512098e9966ab24558ca96403b50a",
       "bundled": true,
       "description": "Trail network as one class (2026): all logging infrastructure (1 probability band) + centerline heatmap",
       "outputs": [
@@ -135,7 +135,7 @@
       "file": "TrailScan_Narrow-Trail.onnx",
       "size_mb": 110.4,
       "size_bytes": 110389526,
-      "sha256": "f2428414891d8d4c29d68f18f64d330d119f70beac83b6e79138d9b7aa1b2f6d",
+      "sha256": "sha256:f2428414891d8d4c29d68f18f64d330d119f70beac83b6e79138d9b7aa1b2f6d",
       "bundled": false,
       "description": "Single-class model: Narrow Trail (1 probability band) + centerline heatmap",
       "outputs": [
@@ -176,7 +176,7 @@
       "file": "TrailScan_Log-Skid-Trail.onnx",
       "size_mb": 110.4,
       "size_bytes": 110389526,
-      "sha256": "a6db0db3f8ce54115ea43762e6cf193116cd69652d9092a1b36b6c3a4adf108d",
+      "sha256": "sha256:a6db0db3f8ce54115ea43762e6cf193116cd69652d9092a1b36b6c3a4adf108d",
       "bundled": false,
       "description": "Single-class model: Logging and Skid Trail (1 probability band) + centerline heatmap",
       "outputs": [
@@ -217,7 +217,7 @@
       "file": "TrailScan_Forest-Road.onnx",
       "size_mb": 110.4,
       "size_bytes": 110389526,
-      "sha256": "9b1cee148e1d5a3fa9d641b3ab5daa687708da10cbaa40b2c482e57d4bba5a97",
+      "sha256": "sha256:9b1cee148e1d5a3fa9d641b3ab5daa687708da10cbaa40b2c482e57d4bba5a97",
       "bundled": false,
       "description": "Single-class model: Forest Road (1 probability band) + centerline heatmap",
       "outputs": [

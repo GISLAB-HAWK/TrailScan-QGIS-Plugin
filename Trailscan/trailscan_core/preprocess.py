@@ -150,7 +150,7 @@ def check_pdal(executable: str = "pdal") -> str:
     if os.name == "nt":
         kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        out = subprocess.run([executable, "--version"], check=True, capture_output=True, text=True, **kw)
+        out = subprocess.run([executable, "--version"], check=True, capture_output=True, text=True, **kw)  # nosec B603 - PDAL of this computer, argument list, no shell
     except (subprocess.CalledProcessError, FileNotFoundError, OSError) as e:
         raise RuntimeError(f"PDAL not installed or not found in PATH ({executable}).") from e
     return out.stdout.strip()
@@ -233,7 +233,7 @@ def run_pdal(pipeline: List[dict], cfg: PreprocessConfig, workdir: str, name: st
     kw = {}
     if os.name == "nt":
         kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    res = subprocess.run([cfg.pdal_executable, "pipeline", pfile], capture_output=True, text=True, **kw)
+    res = subprocess.run([cfg.pdal_executable, "pipeline", pfile], capture_output=True, text=True, **kw)  # nosec B603 - PDAL of this computer, argument list, no shell
     if res.returncode != 0:
         raise RuntimeError(f"PDAL pipeline '{name}' failed (exit {res.returncode}):\n{res.stderr[-2000:]}")
     if res.stderr.strip():

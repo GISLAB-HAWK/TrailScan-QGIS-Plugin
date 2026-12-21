@@ -64,12 +64,14 @@ def predict_pyramid(session, input_name: str, arr: np.ndarray, in_shape, out_ban
         inverse = (lambda x: x, lambda x: np.rot90(x, -1, axes=(1, 2)), lambda x: np.flip(x, 1))
     else:
         operations = (lambda x: x,); inverse = (lambda x: x,)
-    assert in_shape[1] == in_shape[2], "Input shape must be square."
+    if in_shape[1] != in_shape[2]:
+        raise ValueError("Input shape must be square.")
     out_shape = (out_bands, in_shape[1] - 2 * drop_border, in_shape[2] - 2 * drop_border)
     in_size = in_shape[1]; out_size = out_shape[1]
     stride = stride or out_size
     pad = (in_size - out_size) // 2
-    assert pad % 2 == 0, "Model input and output shapes must have pad divisible by 2."
+    if pad % 2 != 0:
+        raise ValueError("Model input and output shapes must have pad divisible by 2.")
     original_size = arr.shape
     ymin, xmin = 0, 0; ymax, xmax = arr.shape[1], arr.shape[2]
     if no_data is not None:
