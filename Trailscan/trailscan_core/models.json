@@ -1,0 +1,256 @@
+{
+  "schema": 5,
+  "generated": "2026-12-17",
+  "dataverse": "https://data.goettingen-research-online.de",
+  "models": [
+    {
+      "name": "Thuringia",
+      "variant": "thuringia",
+      "file": "TrailScan_Model_Thuringia.onnx",
+      "size_mb": 57.7,
+      "size_bytes": 57708560,
+      "sha256": "cb64086b9b1d08e6387c1c82c0b9322a8f3aa416d32694ad889b172431ef309d",
+      "bundled": true,
+      "description": "Logging and skid trails (2024): 1 probability band \"Trailmap\", no centerline heatmap",
+      "outputs": [
+        "trailmap"
+      ],
+      "num_classes": 1,
+      "preprocessing": "thuringia",
+      "url": "https://data.goettingen-research-online.de/api/access/datafile/:persistentId?persistentId=doi:10.25625/GEIP6T/TWNKH3",
+      "landing": "https://data.goettingen-research-online.de/file.xhtml?persistentId=doi:10.25625/GEIP6T/TWNKH3&version=2.0",
+      "doi": "10.25625/GEIP6T",
+      "file_doi": "10.25625/GEIP6T/TWNKH3",
+      "version": "2.0",
+      "citation": "Kempen, T.; Freudenberg, M.; Magdon, P. (2025): TrailScan Model \"Thuringia\", GRO.data, V2, https://doi.org/10.25625/GEIP6T",
+      "training_data_doi": "10.25625/AHHCFM",
+      "inference": {
+        "tile": 224,
+        "stride": 112,
+        "blend": "pyramid",
+        "blend_margin": 0,
+        "tta": true,
+        "batch_size": 1,
+        "band_indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "nodata_in": 0.0,
+        "nodata_out": 0.0,
+        "nodata_mode": "none",
+        "median_filter": 0
+      },
+      "thresholds": ""
+    },
+    {
+      "name": "Trail-Classes",
+      "variant": "4class",
+      "file": "TrailScan_Trail-Classes.onnx",
+      "size_mb": 110.4,
+      "size_bytes": 110390252,
+      "sha256": "db818a5832a4dfd3ac31d3c77dba5cf2dde85fb33b57db62a323dc4a6527a288",
+      "bundled": true,
+      "description": "Trail network in three classes (2026): Narrow Trail, Logging and Skid Trail, Forest Road (4 probability bands incl. background) + centerline heatmap",
+      "outputs": [
+        "background_prob",
+        "narrow_trail_prob",
+        "logging_skid_trail_prob",
+        "forest_road_prob",
+        "centerline"
+      ],
+      "num_classes": 4,
+      "thresholds": "area: Narrow Trail 0.72, Logging and Skid Trail 0.87, Forest Road 0.83, all classes merged (1 - background) 0.93; centerline 0.70",
+      "preprocessing": "models2026",
+      "url": "",
+      "landing": "https://doi.org/10.25625/S7X6QI",
+      "doi": "10.25625/S7X6QI",
+      "file_doi": "",
+      "version": "1.0",
+      "citation": "Kempen, T.; Freudenberg, M.; Seidel, D.; Magdon, P. (2026): TrailScan - trained models (ONNX), GRO.data, V1, https://doi.org/10.25625/S7X6QI",
+      "inference": {
+        "tile": 256,
+        "stride": 128,
+        "blend": "linear_margin",
+        "blend_margin": 64,
+        "tta": false,
+        "batch_size": 4,
+        "band_indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "nodata_in": 0.0,
+        "nodata_out": -1.0,
+        "nodata_mode": "any_band",
+        "median_filter": 0
+      }
+    },
+    {
+      "name": "All-Trails-Net",
+      "variant": "binary_all",
+      "file": "TrailScan_All-Trails-Net.onnx",
+      "size_mb": 110.4,
+      "size_bytes": 110389526,
+      "sha256": "9f7fda271df14ee2cd6a151fce25424b662512098e9966ab24558ca96403b50a",
+      "bundled": true,
+      "description": "Trail network as one class (2026): all logging infrastructure (1 probability band) + centerline heatmap",
+      "outputs": [
+        "trail_prob",
+        "centerline"
+      ],
+      "num_classes": 2,
+      "thresholds": "area 0.95; centerline 0.70",
+      "preprocessing": "models2026",
+      "url": "",
+      "landing": "https://doi.org/10.25625/S7X6QI",
+      "doi": "10.25625/S7X6QI",
+      "file_doi": "",
+      "version": "1.0",
+      "citation": "Kempen, T.; Freudenberg, M.; Seidel, D.; Magdon, P. (2026): TrailScan - trained models (ONNX), GRO.data, V1, https://doi.org/10.25625/S7X6QI",
+      "inference": {
+        "tile": 256,
+        "stride": 128,
+        "blend": "linear_margin",
+        "blend_margin": 64,
+        "tta": false,
+        "batch_size": 4,
+        "band_indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "nodata_in": 0.0,
+        "nodata_out": -1.0,
+        "nodata_mode": "any_band",
+        "median_filter": 0
+      }
+    },
+    {
+      "name": "Narrow-Trail",
+      "variant": "binary_1",
+      "file": "TrailScan_Narrow-Trail.onnx",
+      "size_mb": 110.4,
+      "size_bytes": 110389526,
+      "sha256": "f2428414891d8d4c29d68f18f64d330d119f70beac83b6e79138d9b7aa1b2f6d",
+      "bundled": false,
+      "description": "Single-class model: Narrow Trail (1 probability band) + centerline heatmap",
+      "outputs": [
+        "narrow_trail_prob",
+        "centerline"
+      ],
+      "num_classes": 2,
+      "thresholds": "area 0.75; centerline 0.70",
+      "preprocessing": "models2026",
+      "url": "",
+      "landing": "https://doi.org/10.25625/S7X6QI",
+      "doi": "10.25625/S7X6QI",
+      "file_doi": "",
+      "version": "1.0",
+      "citation": "Kempen, T.; Freudenberg, M.; Seidel, D.; Magdon, P. (2026): TrailScan - trained models (ONNX), GRO.data, V1, https://doi.org/10.25625/S7X6QI",
+      "inference": {
+        "tile": 256,
+        "stride": 128,
+        "blend": "linear_margin",
+        "blend_margin": 64,
+        "tta": false,
+        "batch_size": 4,
+        "band_indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "nodata_in": 0.0,
+        "nodata_out": -1.0,
+        "nodata_mode": "any_band",
+        "median_filter": 0
+      }
+    },
+    {
+      "name": "Log-Skid-Trail",
+      "variant": "binary_2",
+      "file": "TrailScan_Log-Skid-Trail.onnx",
+      "size_mb": 110.4,
+      "size_bytes": 110389526,
+      "sha256": "a6db0db3f8ce54115ea43762e6cf193116cd69652d9092a1b36b6c3a4adf108d",
+      "bundled": false,
+      "description": "Single-class model: Logging and Skid Trail (1 probability band) + centerline heatmap",
+      "outputs": [
+        "logging_skid_trail_prob",
+        "centerline"
+      ],
+      "num_classes": 2,
+      "thresholds": "area 0.93; centerline 0.70",
+      "preprocessing": "models2026",
+      "url": "",
+      "landing": "https://doi.org/10.25625/S7X6QI",
+      "doi": "10.25625/S7X6QI",
+      "file_doi": "",
+      "version": "1.0",
+      "citation": "Kempen, T.; Freudenberg, M.; Seidel, D.; Magdon, P. (2026): TrailScan - trained models (ONNX), GRO.data, V1, https://doi.org/10.25625/S7X6QI",
+      "inference": {
+        "tile": 256,
+        "stride": 128,
+        "blend": "linear_margin",
+        "blend_margin": 64,
+        "tta": false,
+        "batch_size": 4,
+        "band_indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "nodata_in": 0.0,
+        "nodata_out": -1.0,
+        "nodata_mode": "any_band",
+        "median_filter": 0
+      }
+    },
+    {
+      "name": "Forest-Road",
+      "variant": "binary_3",
+      "file": "TrailScan_Forest-Road.onnx",
+      "size_mb": 110.4,
+      "size_bytes": 110389526,
+      "sha256": "9b1cee148e1d5a3fa9d641b3ab5daa687708da10cbaa40b2c482e57d4bba5a97",
+      "bundled": false,
+      "description": "Single-class model: Forest Road (1 probability band) + centerline heatmap",
+      "outputs": [
+        "forest_road_prob",
+        "centerline"
+      ],
+      "num_classes": 2,
+      "thresholds": "area 0.94; centerline 0.72",
+      "preprocessing": "models2026",
+      "url": "",
+      "landing": "https://doi.org/10.25625/S7X6QI",
+      "doi": "10.25625/S7X6QI",
+      "file_doi": "",
+      "version": "1.0",
+      "citation": "Kempen, T.; Freudenberg, M.; Seidel, D.; Magdon, P. (2026): TrailScan - trained models (ONNX), GRO.data, V1, https://doi.org/10.25625/S7X6QI",
+      "inference": {
+        "tile": 256,
+        "stride": 128,
+        "blend": "linear_margin",
+        "blend_margin": 64,
+        "tta": false,
+        "batch_size": 4,
+        "band_indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "nodata_in": 0.0,
+        "nodata_out": -1.0,
+        "nodata_mode": "any_band",
+        "median_filter": 0
+      }
+    }
+  ]
+}
