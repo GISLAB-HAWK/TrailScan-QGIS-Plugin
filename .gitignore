@@ -13,3 +13,5 @@ tmp/zuschnitt.laz
 *.las
 *.laz
 pdal.py
+__pycache__/
+*.pyc

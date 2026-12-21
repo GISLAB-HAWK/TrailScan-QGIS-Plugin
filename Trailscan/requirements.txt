@@ -1,6 +1,12 @@
-numpy
+# numpy is intentionally omitted: QGIS bundles its own numpy.
+# Supported: numpy 1.26.4 (QGIS 3.40.x) and numpy 2.x (QGIS 3.42+).
+# Do NOT add numpy here — installing a separate copy would conflict with
+# QGIS's bundled numpy and crash other plugins such as EnMapBox.
+#
+# onnxruntime >= 1.17.0 is the first release compatible with both
+# numpy 1.x and 2.x ABIs (compiled with pybind11 >= 2.12).
 scipy
 laspy
 lazrs
 rasterio
-onnxruntime
+onnxruntime>=1.17.0
