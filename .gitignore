@@ -15,3 +15,5 @@ tmp/zuschnitt.laz
 pdal.py
 __pycache__/
 *.pyc
+# model registry of the plugin (must be part of the repository although *.json is ignored)
+!Trailscan/trailscan_core/models.json

@@ -64,26 +64,29 @@ ALS data can be collected using aircraft, helicopters, or UAVs equipped with LiD
   - **Band 2:** Canopy Height Model (CHM)  
   - **Band 3:** Micro-Relief Model (MRM)  
   - **Band 4:** Vegetation Density Index (VDI)  
-- All raster values are **normalized to a range between 0 and 1**, which is why the output is named the *Normalized File*.  
+- All raster values are **normalized to a range between 0 and 1**, which is why the output is named the *Normalized File*. If you do not choose a file name, the output is named after the point cloud with the suffix `_24` (model Thuringia) or `_26` (models Trail-Classes and All-Trails-Net), for example `tile_24.tif`.  
+- A **classified point cloud** is needed. If the ground point class is different from "2", specify it under *Advanced parameters*.
+- **Choose Model to adapt preprocessing:** choose the model that you will apply in step 2. The raster is prepared for this model.
+  - *Model "Thuringia" (2024) for logging and skid trail detection* (default): for the model "Thuringia".
+  - *Models "Trail-Classes", "All-Trails-Net" etc. (2026) for trail network detection*: for the models "Trail-Classes" and "All-Trails-Net".
+- The choice is stored in the raster. The inference tool warns if the model does not fit the raster.
+- Ground classes, CRS and the PDAL executable are advanced parameters.
 
 ## 2. TrailScan Inference
 
-- **Input:** the *Normalized File* generated in step 1.  
-- Download the TrailScan model here and save it on your local computer: 
-  <p>
-  <em>
-    <a href="https://doi.org/10.25625/GEIP6T">
-      TrailScan Model "Thuringia" (incl. test data)
-    </a>
-  </em>
-</p>
+- **Input:** the *Normalized File* generated in step 1.
+- **Model:** select one of the TrailScan models in the tool. The models are not part of the plugin. A model that is not yet on your computer is **downloaded once** (58 to 110 MB) when the tool runs and is then reused. The progress bar and the log show how far the download is. Untick *Download the selected model if it is missing* if you do not want the tool to download anything.
 
-- Add the path to the TrailScan Model file saved on your computer. 
-- The TrailScan model processes the *Normalized File* and produces a **Trailmap**.  
+| Model | Output "Areas" | Centerline | Recommended thresholds |
+| ----- | -------------- | ---------- | ---------------------- |
+| **Thuringia** (default) | 1 band: Trailmap (logging and skid trails) | no | – |
+| **Trail-Classes** | 4 bands: background, Narrow Trail, Logging and Skid Trail, Forest Road | yes | Narrow Trail 0.72, Logging and Skid Trail 0.87, Forest Road 0.83, all classes merged 0.93; centerline 0.70 |
+| **All-Trails-Net** | 1 band: all logging infrastructure | yes | area 0.95; centerline 0.70 |
 
-**Trailmap** is a prediction raster with values between 0 and 1:  
-- `0` = no skid trail  
-- `>0` = probability of a skid trail (the higher the value, the more likely a trail is present).  
+- The model "Thuringia" is published as [TrailScan Model "Thuringia"](https://doi.org/10.25625/GEIP6T), the models "Trail-Classes" and "All-Trails-Net" as part of [TrailScan - trained models (ONNX)](https://doi.org/10.25625/S7X6QI) (CC BY 4.0).
+- **Without internet access:** download the model file from the dataset page and select it as *Custom model file*, or save it in the models folder shown in the help panel of the tool. A custom model file is used instead of the selected model.
+- **Outputs:** *Areas* is a probability raster with values between 0 and 1 (the higher the value, the more likely the class is present). *Centerline heatmap* is a heatmap of the trail centerlines (0–1); the model "Thuringia" has no centerline output. NoData is −1 in the outputs of Trail-Classes and All-Trails-Net.
+- **Output names:** if you do not choose file names, the outputs are named after the input raster and the model, for example `tile_Thuringia_areas.tif` for the input `tile_24.tif`, or `tile_Trail-Classes_areas.tif` and `tile_Trail-Classes_centerline.tif` for the input `tile_26.tif`.
 
 ---
 
@@ -125,7 +128,7 @@ ALS data can be collected using aircraft, helicopters, or UAVs equipped with LiD
 - The packages are installed into the active QGIS user profile, not into the global or user Python environment, so they do not interfere with QGIS or other plugins (e.g. EnMAP-Box):
   - Windows: `%APPDATA%\QGIS\QGIS3\profiles\<profile>\python\trailscan_deps_py<python version>_np<numpy major version>`
   - Linux: `~/.local/share/QGIS/QGIS3/profiles/<profile>/python/trailscan_deps_py<python version>_np<numpy major version>`
-- PDAL is not installed by the plugin; TrailScan uses the `pdal` command on the PATH (included in the QGIS installers for Windows).
+- PDAL is not installed by the plugin; TrailScan uses the PDAL of the QGIS installation or the `pdal` command on the PATH (included in the QGIS installers for Windows). A different PDAL executable can be set under *Advanced parameters* of the preprocessing tool.
 
 **Important:** You may need to restart QGIS after TrailScan Plugin installation.
 

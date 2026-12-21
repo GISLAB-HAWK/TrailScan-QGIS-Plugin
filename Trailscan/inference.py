@@ -1,6 +1,6 @@
-"""
 #-----------------------------------------------------------
-# Copyright (C) 2025 Tanja Kempen, Mathias Gröbe
+# TrailScan QGIS plugin - 02 Inference (thin wrapper around trailscan_core.pipeline.run_inference_on_raster)
+# Copyright (C) 2025-2026 HAWK Forest Monitoring Lab (Tanja Kempen, Mathias Gröbe et al.)
 #-----------------------------------------------------------
 # Licensed under the terms of GNU GPL 2
 #
@@ -8,400 +8,204 @@
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
 # (at your option) any later version.
-
 #---------------------------------------------------------------------
-"""
+"""Model selection and download are part of this tool (there is no separate download tool):
+  * 'Model': Thuringia (default), Trail-Classes and All-Trails-Net. A model that is not yet in the models
+    folder is downloaded once if 'Download the selected model if it is missing' is ticked.
+  * 'Custom model file': any ONNX file; if set, it is used instead of the selected model
+    (this is also how scripts written for plugin 0.2.0 keep working: INPUT, MODEL_FILE, OUTPUT).
+How a model is applied (tile size, stride, blending, TTA, nodata) comes from the registry
+(trailscan_core/models.json) or from metadata embedded in the ONNX file.
 
-from typing import Any, Optional
+Outputs:
+  * Areas: Trail-Classes -> 4 bands (background, Narrow Trail, Logging and Skid Trail, Forest Road);
+           All-Trails-Net -> 1 band; Thuringia -> 1 band 'trailmap'
+  * Centerline heatmap (Trail-Classes and All-Trails-Net only): 1 band heatmap of the trail centerlines (0-1)
+Vectorisation of the centerline is not part of TrailScan."""
+from typing import Optional
+import os
 
 from qgis.core import (
     QgsProcessingAlgorithm,
     QgsProcessingContext,
     QgsProcessingException,
+    QgsProcessingFeedback,
+    QgsProcessingParameterBoolean,
+    QgsProcessingParameterEnum,
     QgsProcessingParameterFile,
     QgsProcessingParameterRasterDestination,
     QgsProcessingParameterRasterLayer,
-    Qgis,
-    QgsRasterLayer,
-    QgsProcessingMultiStepFeedback,
+    QgsProcessingParameterNumber,
+    QgsProcessingParameterDefinition,
+    QgsProcessingOutputString,
 )
-from qgis import processing
-import numpy as np
-import rasterio
-import onnxruntime as ort
-import itertools
-import os
 from qgis.PyQt.QtGui import QIcon
-import time
-from sys import stdout
 
-PIXEL_SIZE = 0.25  # Example pixel size, adjust as needed
-MODEL_CONFIG = {
-    'in_shape': (4, 224, 224),  # Channels, Height, Width (match ONNX model)
-    'out_bands': 1,
-    'stride': 112,
-    'augmentation': True,
-    'batch_size': 1,  # ONNX model expects static batch size = 1
-    'tile_size': 224,
-    'overlap': 112
-}
+from .trailscan_core.models import resolve_model
+from .trailscan_core.pipeline import run_inference_on_raster, default_output_paths
+from . import model_store
+from .output_names import name_output, safe_name
 
 
 class TrailscanInferenceProcessingAlgorithm(QgsProcessingAlgorithm):
-    """
-
-    """
 
     INPUT = "INPUT"
-    OUTPUT = "OUTPUT"
+    MODEL = "MODEL"
     MODEL_FILE = "MODEL_FILE"
+    DOWNLOAD = "DOWNLOAD"
+    MODELS_DIR = "MODELS_DIR"
+    BATCH_SIZE = "BATCH_SIZE"
+    OUTPUT = "OUTPUT"
+    OUTPUT_CENTERLINE = "OUTPUT_CENTERLINE"
+    MODEL_INFO = "MODEL_INFO"
 
     def name(self) -> str:
-        """
-        Returns the algorithm name
-        """
         return "inference"
 
     def displayName(self) -> str:
-        """
-        Returns the translated algorithm name, which should be used for any
-        user-visible display of the algorithm name.
-        """
         return "02 Inference"
 
     def group(self) -> str:
-        """
-        Returns the name of the group this algorithm belongs to. This string
-        should be localised.
-        """
         return ""
 
     def groupId(self) -> str:
-        """
-        Returns the unique ID of the group this algorithm belongs to.
-        """
         return ""
 
     def shortHelpString(self) -> str:
-        """
-        Returns a localised short helper string for the algorithm.
-        """
-
-        help_string = (
-        "The normalized raster is processed with the TrailScan Model.\n\n"
-        "Download the trained TrailScan Model here:\n"
-        "https://doi.org/10.25625/GEIP6T\n\n"
-        "Save the TrailScan Model on your local drive\n"
-        "Output:\n"
-        "- Trailmap: A probability raster with values between 0 and 1.\n"
-        "- Pixels with a value near 0 indicate areas that are not skid trails.\n"
-        "- Higher values indicate a higher probability that a skid trail was detected."
-    )
-        return help_string
+        lines = ["The normalized raster (output of 01 Preprocessing) is processed with a TrailScan model. "
+                 "The raster must have been made for this model ('Choose Model to adapt preprocessing' in "
+                 "01 Preprocessing); the tool warns if it was not.\n",
+                 "<b>Models</b>"]
+        for s in model_store.registry_models():
+            thr = f" Recommended thresholds: {s.thresholds}." if s.thresholds else ""
+            lines.append(f"- <b>{s.name}</b> ({s.size_mb:.0f} MB): {s.description}.{thr}")
+        lines += [
+            "\nThe models are not part of the plugin. A model that is not yet on this computer is downloaded "
+            "once when the tool runs and is kept in the models folder:",
+            f"{model_store.default_models_dir()}",
+            "Sources: https://doi.org/10.25625/GEIP6T (Thuringia) and "
+            "https://doi.org/10.25625/S7X6QI (Trail-Classes and All-Trails-Net, CC BY 4.0).",
+            "\nWithout internet access: download the model file from the dataset page, then either save it in "
+            "the models folder or select it as 'Custom model file'. A custom model file is used instead of the "
+            "selected model.\n",
+            "<b>Outputs</b>",
+            "- Areas: probabilities 0–1. Thuringia: 1 band 'trailmap'. Trail-Classes: 4 bands (background, "
+            "Narrow Trail, Logging and Skid Trail, Forest Road). All-Trails-Net: 1 band.",
+            "- Centerline heatmap: heatmap of the trail centerlines, 0–1. The model Thuringia has no centerline "
+            "output; no file is created for it.",
+            "NoData is −1 in both outputs of Trail-Classes and All-Trails-Net.",
+            "If no file is chosen (temporary file), the outputs are named after the input raster and the model: "
+            "&lt;name&gt;_&lt;model&gt;_areas.tif and &lt;name&gt;_&lt;model&gt;_centerline.tif, "
+            "e.g. tile_Thuringia_areas.tif for the input tile_24.tif. A file name chosen here is used unchanged.",
+        ]
+        return "\n".join(lines)
 
     def icon(self):
         return QIcon(os.path.join(os.path.dirname(__file__), 'TrailScan_Inference.svg'))
 
-    def initAlgorithm(self, config: Optional[dict[str, Any]] = None):
-        """
-        Here we define the inputs and output of the algorithm, along
-        with some other properties.
-        """
+    def initAlgorithm(self, config: Optional[dict] = None):
+        self.addParameter(QgsProcessingParameterRasterLayer(self.INPUT, "Input normalized raster (from 01 Preprocessing)"))
+        self.addParameter(QgsProcessingParameterEnum(self.MODEL, "Model", options=model_store.model_names(),
+                                                     defaultValue=0))
+        self.addParameter(QgsProcessingParameterBoolean(
+            self.DOWNLOAD, "Download the selected model if it is missing (once)", defaultValue=True))
+        self.addParameter(QgsProcessingParameterFile(
+            self.MODEL_FILE, "Custom model file (.onnx) - optional, used instead of the selected model",
+            behavior=QgsProcessingParameterFile.Behavior.File, optional=True,
+            fileFilter="ONNX model files (*.onnx);;All files (*)"))
+        p = QgsProcessingParameterFile(self.MODELS_DIR, "Models folder (default: QGIS profile/TrailScan/models)",
+                                       behavior=QgsProcessingParameterFile.Behavior.Folder, optional=True)
+        p.setFlags(p.flags() | QgsProcessingParameterDefinition.Flag.FlagAdvanced)
+        self.addParameter(p)
+        p = QgsProcessingParameterNumber(self.BATCH_SIZE, "Batch size (0 = model default; larger = faster, more RAM)",
+                                         type=QgsProcessingParameterNumber.Type.Integer, defaultValue=0, minValue=0, maxValue=64)
+        p.setFlags(p.flags() | QgsProcessingParameterDefinition.Flag.FlagAdvanced)
+        self.addParameter(p)
+        self.addParameter(QgsProcessingParameterRasterDestination(self.OUTPUT, "Areas (class probabilities / Trailmap)"))
+        self.addParameter(QgsProcessingParameterRasterDestination(self.OUTPUT_CENTERLINE, "Centerline heatmap",
+                                                                  optional=True, createByDefault=True))
+        self.addOutput(QgsProcessingOutputString(self.MODEL_INFO, "Model used"))
 
-        self.addParameter(
-            QgsProcessingParameterRasterLayer(
-                name=self.INPUT,
-                description="Input normalized raster from TrailScan Preprocessing tool",
-                defaultValue="Normalized",
-                optional=False,
-            )
-        )
-
-        self.addParameter(
-            QgsProcessingParameterFile(
-                name=self.MODEL_FILE,
-                description="Path to the TrailScan model file",
-                behavior=QgsProcessingParameterFile.Behavior.File,
-                fileFilter="ONNX model files (*.onnx);;All files (*)",
-            )
-        )
-
-        self.addParameter(
-            QgsProcessingParameterRasterDestination(
-                name=self.OUTPUT,
-                description="Trailmap"
-            )
-        )
-
-    def predict_batch_onnx(self, session, input_name, batch: np.ndarray) -> np.ndarray:
-        inputs = {input_name: batch.astype(np.float32)}
-        outputs = session.run(None, inputs)
-        return outputs[0]  # Shape: (N, C, H, W)
-
-    def predict_on_array_cf(self, model,
-                            arr,
-                            in_shape,
-                            out_bands,
-                            stride=None,
-                            drop_border=0,
-                            batchsize=64,
-                            dtype="float32",
-                            device="cpu",
-                            augmentation=False,
-                            no_data=None,
-                            verbose=False,
-                            aggregate_metric=False,
-                            input_name=None):
-        """
-        Applies a ONNX segmentation model to an array in a strided manner.
-        Channels first version.
-
-        Args:
-            model: ONNX InferenceSession
-            arr: CHW array for which the segmentation should be created
-            stride: stride with which the model should be applied. Default: output size
-            batchsize: number of images to process in parallel
-            dtype: desired output type (default: float32)
-            augmentation: whether to average over rotations and mirrorings of the image or not.
-            no_data: a no-data value. It's used to compute the area containing data via the first input image channel.
-            verbose: whether or not to display progress
-            input_name: ONNX input tensor name
-
-        Returns:
-            dict with prediction, time, nodata_region and metric
-        """
-        t0 = time.time()
-        metric = 0
-
-        if augmentation:
-            operations = (lambda x: x,
-                          lambda x: np.rot90(x, 1, axes=(1, 2)),
-                          lambda x: np.flip(x, 1))
-            inverse = (lambda x: x,
-                       lambda x: np.rot90(x, -1, axes=(1, 2)),
-                       lambda x: np.flip(x, 1))
+    def _resolve(self, parameters, context, feedback):
+        """ModelSpec with a valid local path: custom file if given, else the selected model (downloaded if needed)."""
+        models_dir = self.parameterAsFile(parameters, self.MODELS_DIR, context) or model_store.default_models_dir()
+        model_file = self.parameterAsFile(parameters, self.MODEL_FILE, context)
+        if model_file:
+            if not os.path.isfile(model_file):
+                raise QgsProcessingException(f"Custom model file does not exist: {model_file}")
+            feedback.pushInfo(f"Using custom model file: {model_file}")
+            key = model_file
         else:
-            operations = (lambda x: x,)
-            inverse = (lambda x: x,)
+            specs = model_store.registry_models()
+            spec = specs[self.parameterAsEnum(parameters, self.MODEL, context)]
+            allow = self.parameterAsBool(parameters, self.DOWNLOAD, context)
+            try:
+                key = model_store.ensure_model(spec, models_dir, allow, feedback)
+            except Exception as e:
+                raise QgsProcessingException(str(e))
+            if spec.citation:
+                feedback.pushInfo(f"Please cite the model: {spec.citation}")
+        try:
+            return resolve_model(key, models_dir=models_dir, log=feedback.pushInfo)
+        except Exception as e:
+            raise QgsProcessingException(f"Could not load model: {e}")
 
-        assert in_shape[1] == in_shape[2], "Input shape must be square."
-        out_shape = (out_bands, in_shape[1] - 2 * drop_border, in_shape[2] - 2 * drop_border)
-        in_size = in_shape[1]
-        out_size = out_shape[1]
-        stride = stride or out_size
-        pad = (in_size - out_size) // 2
-        assert pad % 2 == 0, "Model input and output shapes must have pad divisible by 2."
-
-        original_size = arr.shape
-        ymin, xmin = 0, 0
-        ymax, xmax = arr.shape[1], arr.shape[2]
-
-        if no_data is not None:
-            nonzero = np.nonzero(arr[0, :, :] != no_data)
-            if len(nonzero[0]) == 0:
-                return {"prediction": None,
-                        "time": time.time() - t0,
-                        "nodata_region": (0, 0, 0, 0),
-                        "metric": metric}
-            ymin = int(np.min(nonzero[0]))
-            ymax = int(np.max(nonzero[0]))
-            xmin = int(np.min(nonzero[1]))
-            xmax = int(np.max(nonzero[1]))
-            img = arr[:, ymin:ymax, xmin:xmax]
-        else:
-            img = arr
-
-        weight_mask = self.compute_pyramid_patch_weight_loss(out_size, out_size)
-        final_output = np.zeros((out_bands,) + img.shape[1:], dtype=dtype)
-
-        op_cnt = 0
-        for op, inv in zip(operations, inverse):
-            img_aug = op(img)
-            img_shape = img_aug.shape
-
-            x_tiles = int(np.ceil(img_shape[2] / stride))
-            y_tiles = int(np.ceil(img_shape[1] / stride))
-
-            y_range = range(0, (y_tiles + 1) * stride - out_size, stride)
-            x_range = range(0, (x_tiles + 1) * stride - out_size, stride)
-
-            y_pad_after = y_range[-1] + in_size - img_shape[1] - pad
-            x_pad_after = x_range[-1] + in_size - img_shape[2] - pad
-
-            output = np.zeros((out_bands,) + (img_shape[1] + y_pad_after - pad, img_shape[2] + x_pad_after - pad),
-                              dtype=dtype)
-            division_mask = np.zeros(output.shape[1:], dtype=dtype) + 1E-7
-            img_padded = np.pad(img_aug, ((0, 0), (pad, y_pad_after), (pad, x_pad_after)), mode='reflect')
-
-            patches = len(y_range) * len(x_range)
-
-            def patch_generator():
-                for y in y_range:
-                    for x in x_range:
-                        yield img_padded[:, y:y + in_size, x:x + in_size]
-
-            patch_gen = patch_generator()
-
-            y = 0
-            x = 0
-            patch_idx = 0
-            batchsize_ = batchsize
-
-            while patch_idx < patches:
-                batchsize_ = min(batchsize_, patches, patches - patch_idx)
-                patch_idx += batchsize_
-                if verbose:
-                    stdout.write("\r%.2f%%" % (100 * (patch_idx + op_cnt * patches) / (len(operations) * patches)))
-
-                batch = np.zeros((batchsize_,) + in_shape, dtype=dtype)
-                for j in range(batchsize_):
-                    batch[j] = next(patch_gen)
-
-                prediction = self.predict_batch_onnx(model, input_name, batch)
-                if drop_border > 0:
-                    prediction = prediction[:, :, drop_border:-drop_border, drop_border:-drop_border]
-
-                for j in range(batchsize_):
-                    output[:, y:y + out_size, x:x + out_size] += prediction[j] * weight_mask[None, ...]
-                    division_mask[y:y + out_size, x:x + out_size] += weight_mask
-                    x += stride
-                    if x + out_size > output.shape[2]:
-                        x = 0
-                        y += stride
-
-            output = output / division_mask[None, ...]
-            output = inv(output[:, :img_shape[1], :img_shape[2]])
-            final_output += output
-            op_cnt += 1
-            if verbose:
-                stdout.write("\rAugmentation step %d/%d done.\n" % (op_cnt, len(operations)))
-
-        if verbose:
-            stdout.flush()
-
-        final_output = final_output / len(operations)
-
-        if no_data is not None:
-            final_output = np.pad(final_output,
-                                  ((0, 0), (ymin, original_size[1] - ymax), (xmin, original_size[2] - xmax)),
-                                  mode='constant',
-                                  constant_values=0)
-
-        return {"prediction": final_output,
-                "time": time.time() - t0,
-                "nodata_region": (ymin, ymax, xmin, xmax),
-                "metric": metric}
-
-    def compute_pyramid_patch_weight_loss(self, width: int, height: int) -> np.ndarray:
-        """Compute a weight matrix that assigns bigger weight on pixels in center and
-        less weight to pixels on image boundary.
-        This weight matrix is then used for merging individual tile predictions and helps dealing
-        with prediction artifacts on tile boundaries.
-
-        Taken from & credit to:
-            https://github.com/BloodAxe/pytorch-toolbelt/blob/f3acfca5da05cd7ccdd85e8d343d75fa40fb44d9/pytorch_toolbelt/inference/tiles.py#L16-L50
-
-        Args:
-            width: Tile width
-            height: Tile height
-        Returns:
-            The weight mask as ndarray
-        """
-        xc = width * 0.5
-        yc = height * 0.5
-        xl = 0
-        xr = width
-        yb = 0
-        yt = height
-
-        Dcx = np.square(np.arange(width) - xc + 0.5)
-        Dcy = np.square(np.arange(height) - yc + 0.5)
-        Dc = np.sqrt(Dcx[np.newaxis].transpose() + Dcy)
-
-        De_l = np.square(np.arange(width) - xl + 0.5) + np.square(0.5)
-        De_r = np.square(np.arange(width) - xr + 0.5) + np.square(0.5)
-        De_b = np.square(0.5) + np.square(np.arange(height) - yb + 0.5)
-        De_t = np.square(0.5) + np.square(np.arange(height) - yt + 0.5)
-
-        De_x = np.sqrt(np.minimum(De_l, De_r))
-        De_y = np.sqrt(np.minimum(De_b, De_t))
-        De = np.minimum(De_x[np.newaxis].transpose(), De_y)
-
-        alpha = (width * height) / np.sum(np.divide(De, np.add(Dc, De)))
-        W = alpha * np.divide(De, np.add(Dc, De))
-        return W
-
-    def processAlgorithm(
-            self,
-            parameters: dict[str, Any],
-            context: QgsProcessingContext,
-            feedback: QgsProcessingMultiStepFeedback,
-    ) -> dict[str, Any]:
-        """
-        Here is where the processing itself takes place.
-
-        """
-
-        counter = itertools.count(1)
-        count_max = 12
-        feedback = QgsProcessingMultiStepFeedback(count_max, feedback)
-
+    def processAlgorithm(self, parameters: dict, context: QgsProcessingContext, feedback: QgsProcessingFeedback) -> dict:
         source = self.parameterAsRasterLayer(parameters, self.INPUT, context)
-        model_path = self.parameterAsFile(parameters, self.MODEL_FILE, context)
-        output_raster = self.parameterAsOutputLayer(parameters, self.OUTPUT, context)
-
         if source is None:
-            raise QgsProcessingException(
-                self.invalidSourceError(parameters, self.INPUT)
-            )
-
-        if not os.path.isfile(model_path):
-            raise QgsProcessingException(f"Model file does not exist: {model_path}")
-
-        crs = source.crs().horizontalCrs()
-        if not crs.isValid():
+            raise QgsProcessingException(self.invalidSourceError(parameters, self.INPUT))
+        if not source.crs().isValid():
             raise QgsProcessingException("Invalid CRS in input raster")
+        raster_path = source.source()
+        if "|" in raster_path:                       # strip GDAL layer options (e.g. '|layername=')
+            raster_path = raster_path.split("|")[0]
 
-        file_path = source.source()
+        spec = self._resolve(parameters, context, feedback)
+        if feedback.isCanceled():
+            return {}
+        batch = self.parameterAsInt(parameters, self.BATCH_SIZE, context)
+        if batch and batch > 0 and spec.inference.batch_size != 1:
+            spec.inference.batch_size = batch       # static-batch models (Thuringia) stay at 1
 
-        feedback.pushInfo(f"Using CRS: {crs.description()}")
+        # temporary outputs: <input name>_<model>_areas.tif / _centerline.tif; chosen file names are kept
+        names = default_output_paths(raster_path, "", safe_name(spec.name))
+        output_raster = self.parameterAsOutputLayer(parameters, self.OUTPUT, context)
+        output_raster = name_output(output_raster, self.OUTPUT, os.path.basename(names["area"]), context, feedback)
+        centerline_raster = None
+        if spec.centerline_index is not None:
+            centerline_raster = self.parameterAsOutputLayer(parameters, self.OUTPUT_CENTERLINE, context) or None
+            centerline_raster = name_output(centerline_raster, self.OUTPUT_CENTERLINE,
+                                            os.path.basename(names["centerline"]), context, feedback) or None
+            if not centerline_raster:
+                feedback.pushWarning("Model provides a centerline band but no centerline output was set - skipped.")
+        elif parameters.get(self.OUTPUT_CENTERLINE):
+            feedback.pushInfo(f"Model '{spec.name}' has no centerline output; the centerline destination is ignored.")
 
-        session = ort.InferenceSession(model_path, providers=['CPUExecutionProvider'])
-        input_info = session.get_inputs()[0]
-        input_name = input_info.name
-        inferred_in_shape = MODEL_CONFIG['in_shape']
-        inferred_stride = MODEL_CONFIG['stride']
-        inferred_batch_size = MODEL_CONFIG['batch_size']
+        feedback.pushInfo(f"Using CRS: {source.crs().description()}")
+        if spec.thresholds:
+            feedback.pushInfo(f"Recommended thresholds for '{spec.name}': {spec.thresholds}")
 
-        with rasterio.open(file_path) as src:
-            img = src.read()  # CHW (count, height, width)
-            meta = src.meta.copy()
+        def progress(done: int, total: int):
+            feedback.setProgress(100.0 * done / max(total, 1))
+            if feedback.isCanceled():
+                raise _Cancelled()
 
-        pred = self.predict_on_array_cf(
-            session,
-            img,
-            in_shape=inferred_in_shape,
-            out_bands=MODEL_CONFIG['out_bands'],
-            stride=inferred_stride,
-            augmentation=MODEL_CONFIG['augmentation'],
-            batchsize=inferred_batch_size,
-            input_name=input_name
-        )
+        try:
+            run_inference_on_raster(raster_path, spec, output_raster, centerline_raster, log=feedback.pushInfo,
+                                    progress=progress, warn=feedback.pushWarning)
+        except _Cancelled:
+            return {}
+        except (ValueError, RuntimeError) as e:
+            raise QgsProcessingException(str(e))
 
-        meta.update({
-            'count': 1,
-            'dtype': 'float32',
-            'driver': 'GTiff'  # force a writable GeoTIFF driver (input may use the read-only LIBERTIFF driver)
-        })
-
-        with rasterio.open(output_raster, 'w', **meta) as dst:
-            dst.write(pred["prediction"][0].astype(np.float32), 1)
-
-        raster_out = {'OUTPUT': output_raster}
-
-        feedback.pushInfo(f"Output raster created: {output_raster}")
-
-        return {self.OUTPUT: raster_out['OUTPUT']}
+        result = {self.OUTPUT: output_raster, self.MODEL_INFO: f"{spec.name} [{spec.source}] {spec.path}"}
+        if centerline_raster:
+            result[self.OUTPUT_CENTERLINE] = centerline_raster
+        return result
 
     def createInstance(self):
         return self.__class__()
+
+
+class _Cancelled(Exception):
+    pass
