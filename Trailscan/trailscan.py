@@ -49,7 +49,7 @@ class TrailScan:
             action.setIconText(label)
             action.setToolTip(tip)
             action.setStatusTip(tip)
-            action.triggered.connect(lambda checked=False, a=alg_id, l=label: self.run_algorithm(a, l))
+            action.triggered.connect(lambda checked=False, a=alg_id, name=label: self.run_algorithm(a, name))
             self.toolbar.addAction(action)
             self.actions.append(action)
         self.initProcessing()

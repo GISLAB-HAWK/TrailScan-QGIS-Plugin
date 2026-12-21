@@ -28,6 +28,12 @@ _META_KEYS = ("variant", "name", "outputs", "num_classes", "description", "tile"
               "tta", "nodata_in", "nodata_out", "median_filter", "band_indices")
 
 
+def _checksum(value: str) -> str:
+    """Checksum of a registry entry as plain hex. The registry writes it as 'sha256:<hex>'."""
+    value = str(value or "").strip()
+    return value.split(":", 1)[1].strip() if value.lower().startswith("sha256:") else value
+
+
 def sha256_of(path: str, chunk: int = 1 << 20) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -49,7 +55,7 @@ def load_registry(path: str = REGISTRY_FILE) -> List[ModelSpec]:
                                outputs=list(m.get("outputs", ["trailmap"])), num_classes=int(m.get("num_classes", 1)),
                                inference=inf, bundled=bool(m.get("bundled", False)), url=m.get("url", ""),
                                landing=m.get("landing", ""), doi=m.get("doi", ""), file_doi=m.get("file_doi", ""), citation=m.get("citation", ""),
-                               sha256=m.get("sha256", ""), size_mb=float(m.get("size_mb", 0)), size_bytes=int(m.get("size_bytes", 0) or 0),
+                               sha256=_checksum(m.get("sha256", "")), size_mb=float(m.get("size_mb", 0)), size_bytes=int(m.get("size_bytes", 0) or 0),
                                path=m.get("file", ""),
                                thresholds=m.get("thresholds", ""), preprocessing=m.get("preprocessing", ""),
                                server=m.get("server", server), source="registry"))
@@ -151,14 +157,21 @@ def _apply_static_batch(spec: ModelSpec, meta: Dict[str, str]) -> ModelSpec:
         if shape and isinstance(shape[0], int) and shape[0] > 0:
             spec.inference.batch_size = shape[0]
     except Exception:
-        pass
+        return spec                 # no usable input shape in the metadata: keep the setting of the registry
     return spec
 
 
 # --------------------------------------------------------------------- download
+def _http_url(url: str) -> str:
+    """Downloads are restricted to http and https (no file:// or other schemes)."""
+    if urllib.parse.urlsplit(str(url)).scheme.lower() not in ("http", "https"):
+        raise ValueError(f"Unsupported URL, only http and https are allowed: {url}")
+    return str(url)
+
+
 def _fetch_json(url: str, timeout: int = 60) -> dict:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    req = urllib.request.Request(_http_url(url), headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - scheme checked by _http_url()
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -223,9 +236,9 @@ def download(spec: ModelSpec, models_dir: str, progress: Optional[Callable[[int,
     url = url or download_url(spec)
     log(f"{spec.name}: downloading {url}")
     tmp = tempfile.NamedTemporaryFile(delete=False, dir=models_dir, suffix=".part").name
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    req = urllib.request.Request(_http_url(url), headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r, open(tmp, "wb") as f:
+        with urllib.request.urlopen(req, timeout=timeout) as r, open(tmp, "wb") as f:  # nosec B310 - scheme checked by _http_url()
             total = int(r.headers.get("Content-Length") or 0)
             done = 0
             for chunk in iter(lambda: r.read(1 << 20), b""):

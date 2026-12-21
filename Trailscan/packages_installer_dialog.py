@@ -81,7 +81,8 @@ def _get_qgis_numpy_version():
         try:
             for dist in importlib.metadata.distributions(name='numpy', path=[path]):
                 return dist.version
-        except Exception:
+        except Exception as e:
+            print(f"TrailScan: could not read the numpy metadata in {path}: {e}")
             continue
     return None
 
@@ -276,9 +277,9 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
             self.tb.setOpenLinks(False)
             self.tb.setAcceptDrops(False)
             self.setAcceptDrops(False)
-        except Exception:
+        except Exception as e:
             # If running outside of full Qt env, ignore
-            pass
+            logging.debug("TrailScan: could not restrict links and drops of the log view: %s", e)
         self._create_connections()
         self._setup_message()
         self.aborted = False
@@ -377,8 +378,8 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
                 # are found first and TrailScan deps don't shadow them.
                 sys.path.append(PACKAGES_INSTALL_DIR)
                 self.log(f'Added {PACKAGES_INSTALL_DIR} to sys.path')
-            except Exception:
-                pass
+            except Exception as e:
+                logging.debug("TrailScan: could not add %s to sys.path: %s", PACKAGES_INSTALL_DIR, e)
 
         self._install_pip_if_necessary()
 
@@ -413,9 +414,10 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
                                    f'{PLUGIN_NAME} - skip installation?',
                                    'Are you sure you want to abort the installation of the required python packages? '
                                    'The plugin may not function correctly without them!',
-                                   QMessageBox.No, QMessageBox.Yes)
+                                   QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                   QMessageBox.StandardButton.No)
         log_msg = 'User requested to close the dialog, but the packages are not installed correctly!\n'
-        if res == QMessageBox.Yes:
+        if res == QMessageBox.StandardButton.Yes:
             log_msg += 'And the user confirmed to close the dialog, knowing the risk!'
             event.accept()
         else:
@@ -439,7 +441,7 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
 
         install_pip_command = [PYTHON_EXECUTABLE_PATH, '-m', 'ensurepip']
         self.log(f'<em>Running command to install pip: \n  $ {" ".join(install_pip_command)} </em>')
-        with subprocess.Popen(install_pip_command,
+        with subprocess.Popen(install_pip_command,  # nosec B603 - fixed argument list (QGIS Python, pip), no shell
                               stdout=subprocess.PIPE,
                               universal_newlines=True,
                               stderr=subprocess.STDOUT,
@@ -467,8 +469,8 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
                     importlib.import_module(pck.import_name)
                     self.log(f'<em>Skipping {pck.name}: already importable.</em>')
                     continue
-                except Exception:
-                    pass
+                except Exception as e:
+                    logging.debug("TrailScan: %s is not importable yet and will be installed: %s", pck.name, e)
 
                 cmd = [
                     PYTHON_EXECUTABLE_PATH, '-m', 'pip', 'install',
@@ -490,7 +492,7 @@ class PackagesInstallerDialog(QDialog, FORM_CLASS):
 
                 # Add timeout protection to prevent hanging
                 try:
-                    with subprocess.Popen(cmd,
+                    with subprocess.Popen(cmd,  # nosec B603 - fixed argument list (QGIS Python, pip), no shell
                                           stdout=subprocess.PIPE,
                                           universal_newlines=True,
                                           stderr=subprocess.STDOUT,
@@ -610,7 +612,7 @@ def check_qgis_python_packages():
 
 def check_pip_installed() -> bool:
     try:
-        res = subprocess.run([PYTHON_EXECUTABLE_PATH, '-m', 'pip', '--version'],
+        res = subprocess.run([PYTHON_EXECUTABLE_PATH, '-m', 'pip', '--version'],  # nosec B603 - fixed argument list (QGIS Python, pip), no shell
                              capture_output=True, text=True, creationflags=CREATIONFLAGS)
         return res.returncode == 0
     except Exception:
@@ -635,7 +637,8 @@ def _try_system_installation() -> bool:
                 ]
                 print(f"TrailScan: Installing {pck.name}...")
                 
-                result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=CREATIONFLAGS)
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=300,  # nosec B603 - fixed argument list (QGIS Python, pip), no shell
+                                        creationflags=CREATIONFLAGS)
                 if result.returncode == 0:
                     print(f"TrailScan: Successfully installed {pck.name}")
                     success_count += 1
@@ -792,8 +795,8 @@ def check_required_packages_and_install_if_necessary(iface):
         try:
             iface.messageBar().pushWarning("TrailScan Plugin", 
                                           f"Package check failed: {e}. Some features may not work.")
-        except:
-            pass
+        except Exception as bar_error:
+            print(f"TrailScan: could not show the warning in the message bar: {bar_error}")
     finally:
         # Always clear the running flag
         check_required_packages_and_install_if_necessary._running = False
@@ -884,18 +887,10 @@ def debug_python_paths():
         except Exception as e:
             print(f"  {path_pattern}: Error - {e}")
     
-    # Test PATH-based Python
-    print("\nTesting PATH-based Python:")
-    try:
-        result = subprocess.run(["python", "--version"], capture_output=True, text=True, timeout=5, creationflags=CREATIONFLAGS)
-        print(f"  python: {result.stdout.strip() if result.returncode == 0 else 'Not found'}")
-    except Exception as e:
-        print(f"  python: Error - {e}")
-    
-    try:
-        result = subprocess.run(["python3", "--version"], capture_output=True, text=True, timeout=5, creationflags=CREATIONFLAGS)
-        print(f"  python3: {result.stdout.strip() if result.returncode == 0 else 'Not found'}")
-    except Exception as e:
-        print(f"  python3: Error - {e}")
+    # Python on the PATH: looked up only, not started (TrailScan uses the Python of QGIS, see above)
+    print("\nPython on the PATH:")
+    import shutil
+    for name in ("python", "python3"):
+        print(f"  {name}: {shutil.which(name) or 'Not found'}")
     
     print("=" * 60)

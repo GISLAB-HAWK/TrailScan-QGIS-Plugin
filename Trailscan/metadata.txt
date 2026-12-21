@@ -4,7 +4,7 @@ qgisMinimumVersion=3.38
 qgisMaximumVersion=4.99
 description=Deep learning-based segmentation of logging infrastructure (skid trails, forest roads) from airborne LiDAR data
 about=Note: On first installation TrailScan downloads additional Python packages (rasterio, laspy, scipy and others). This can take several minutes, during which QGIS may become unresponsive - please save your work before installing and wait until the installation has finished. TrailScan is a QGIS plugin for automatic mapping of skid trails and other logging infrastructure from Airborne Laser Scanning (ALS) data in forest environments. Input: ALS point clouds (.las / .laz) from aircraft, helicopters, or UAVs. Workflow: 1. Preprocessing – Convert the point cloud into a normalized multi-band raster (DTM, CHM, MRM, VDI); choose the model for which the raster is prepared: the model Thuringia (default) or the 2026 models Trail-Classes and All-Trails-Net. 2. Inference – Apply a pretrained TrailScan deep learning model. The models are not included in the plugin: the model selected in the Inference tool is downloaded once and then reused; any other TrailScan ONNX model can be selected as a file. Models: "Thuringia" (logging and skid trails, probability map, https://doi.org/10.25625/GEIP6T), "Trail-Classes" (Narrow Trail / Logging and Skid Trail / Forest Road) and "All-Trails-Net" (all logging infrastructure), the latter two with an additional centerline heatmap (https://doi.org/10.25625/S7X6QI). Output: georeferenced probability rasters (0–1) and, for the new models, a centerline heatmap, ready for further GIS analysis. The processing code (trailscan_core) is QGIS-independent and can be run from the command line: python -m trailscan_core run --laz tile.laz --model Trail-Classes --models-dir models --out-dir out
-version=0.3.0
+version=0.3.1
 tracker=https://github.com/GISLAB-HAWK/TrailScan-QGIS-Plugin/issues
 author=HAWK Forest Monitoring Lab (Tanja Kempen, Mathias Gröbe, Maximilian Freudenberg, Paul Magdon)
 email=tanja.kempen@hawk.de
@@ -15,7 +15,11 @@ tags=LiDAR, Point Cloud, Deep Learning, Forestry, Skid Trails, Forest Roads, ALS
 hasProcessingProvider=True
 category=Raster
 experimental=FALSE
-changelog=0.3.0:
+changelog=0.3.1:
+ - Version 0.3.0 with the changes required by the security and Qt6 checks of the QGIS plugin repository. No change in the results.
+ - Fixed for Qt6: the question shown when the package installer dialog is closed during an installation.
+ - Exceptions are no longer ignored silently, they are reported in the log. Model downloads are restricted to http and https.
+ 0.3.0:
  - New models (https://doi.org/10.25625/S7X6QI): Trail-Classes (Narrow Trail / Logging and Skid Trail / Forest Road) and All-Trails-Net (all logging infrastructure), both with an additional centerline heatmap output. Model "Thuringia" remains the default and produces identical results to 0.2.0.
  - Inference: choose a model by name. A model that is not yet on the computer is downloaded once by the Inference tool (checkbox, on by default) and verified by its checksum; the progress bar and the log show the state of the download. There is no separate download tool. A custom model file can still be selected and is used instead of the selected model. Outputs are named after the input raster and the model: <name>_<model>_areas.tif and <name>_<model>_centerline.tif.
  - Preprocessing: new setting "Choose Model to adapt preprocessing" with two options. 'Model "Thuringia" (2024) for logging and skid trail detection' (default) reproduces TrailScan 0.2.0 exactly. 'Models "Trail-Classes", "All-Trails-Net" etc. (2026) for trail network detection' applies the normalization of the training data of the 2026 models. The choice is stored in the raster, and the Inference tool warns if model and raster do not match. Outputs are named after the point cloud: <name>_24.tif (Thuringia) or <name>_26.tif (2026 models).

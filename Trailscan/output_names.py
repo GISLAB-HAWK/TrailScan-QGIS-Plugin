@@ -16,11 +16,13 @@ def safe_name(text: str) -> str:
     return re.sub(r"[^0-9A-Za-z._-]+", "_", str(text)).strip("_") or "model"
 
 
-def _set(details, attribute: str, value) -> None:
+def _set(details, attribute: str, value) -> bool:
+    """Set an optional attribute of the layer details. Returns False if this QGIS version does not have it."""
     try:
         setattr(details, attribute, value() if callable(value) else value)
+        return True
     except Exception:
-        pass
+        return False
 
 
 def name_output(output_path: str, parameter_name: str, file_name: str, context: QgsProcessingContext,

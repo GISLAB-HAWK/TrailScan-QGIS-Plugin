@@ -68,8 +68,8 @@ def _blocking_get(url: str, feedback: QgsProcessingFeedback, byte_range=None, on
     if on_progress is not None:
         try:
             blocking.downloadProgress.connect(on_progress)
-        except Exception:
-            pass
+        except Exception as e:      # only the progress within one piece is lost
+            feedback.pushDebugInfo(f"Download progress signal is not available: {e}")
     err = blocking.get(req, refresh, feedback)
     no_error = getattr(QgsBlockingNetworkRequest, "ErrorCode", QgsBlockingNetworkRequest).NoError  # QGIS 3 / 4 enum scoping
     if err != no_error:
@@ -83,7 +83,7 @@ def _blocking_get(url: str, feedback: QgsProcessingFeedback, byte_range=None, on
         if "/" in content_range and tail.isdigit():
             total = int(tail)
     except Exception:
-        pass
+        total = None                # no usable Content-Range header
     return data, total
 
 
